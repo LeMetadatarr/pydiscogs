@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.2a1](https://github.com/LeMetadatarr/pydiscogs/tree/0.0.2a1) (2026-12-22)
+
+[Full Changelog](https://github.com/LeMetadatarr/pydiscogs/compare/0.0.1a1...0.0.2a1)
+
+**Merged pull requests:**
+
+- fix\(ci\): pass only the secrets each reusable workflow declares [\#7](https://github.com/LeMetadatarr/pydiscogs/pull/7) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.0.1a1](https://github.com/LeMetadatarr/pydiscogs/tree/0.0.1a1) (2026-08-14)
 
 [Full Changelog](https://github.com/LeMetadatarr/pydiscogs/compare/dddf11ce87efc750ee7027e44f2d92b37c108dda...0.0.1a1)
