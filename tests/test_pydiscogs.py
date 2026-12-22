@@ -185,7 +185,9 @@ def test_dataset_configs():
 
 
 def test_public_api():
-    assert pydiscogs.__version__ == "0.0.1"
+    from importlib.metadata import version
+
+    assert pydiscogs.__version__ == version("pydiscogs")
     for sym in ("stream", "list_dumps", "download", "export_jsonl", "id_from_url"):
         assert hasattr(pydiscogs, sym)
 
