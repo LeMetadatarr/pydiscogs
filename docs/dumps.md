@@ -62,12 +62,13 @@ With `limit`, `stream` stops the read after that number of records. It has no wa
 | Case | What you get |
 | :--- | :--- |
 | An HTTP error, such as 429 (too many requests) | `requests.HTTPError`. The dump transport does not retry |
+| A bot challenge page | `RuntimeError` |
 | An unknown entity name | `KeyError` from `stream`, `ValueError` from `export_jsonl` |
 | A connection that ends before the end of the file | No error from `stream`: you get fewer records ([issue 10](https://github.com/LeMetadatarr/pydiscogs/issues/10)) |
 | A cut file on disk | `EOFError` from `stream_local` |
 | A year page with no dump link | `list_dumps` returns `[]`, and `latest_dump` raises `RuntimeError` |
 
-An HTTP error raises, so `[]` from `list_dumps` means that the page held no dump link. A changed page layout also gives `[]`.
+`[]` from `list_dumps` means that the year page linked no dump of the asked `entity`. A wrong `entity` name gives `[]` too. When the index page shows no year, `list_dumps()` raises `RuntimeError`. A year page with a changed layout gives `[]`.
 
 The tests read small sample files. They do not read a whole live dump.
 

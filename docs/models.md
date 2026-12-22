@@ -47,6 +47,8 @@ A master groups the releases of one recording. An absent number is `None`, and a
 | `Track` (in `tracklist`) | `position`, `title`, `duration` |
 | `ReleaseFormat` (in `formats`) | `name`, `qty`, `text`, `descriptions` |
 
+The lists `genres`, `styles`, `labels` and `catalog_numbers` hold each value one time, in the order of the source.
+
 ## External ID dict
 
 `to_extra(record)` returns a flat `dict` of strings, to join records with other sources. `artist_to_extra`, `label_to_extra`, `master_to_extra` and `release_to_extra` do it for one type. A key is absent when the record has no value.
