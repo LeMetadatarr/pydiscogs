@@ -1,6 +1,6 @@
 # pydiscogs
 <!-- agent-hint
-covers: what pydiscogs is, the terms of Discogs, how to install it and one first run
+covers: what pydiscogs is, how to install it and one first run
 source: pydiscogs/__init__.py, pydiscogs/bulk.py, pydiscogs/live.py, pyproject.toml
 generated: no
 verify: python ../.github/scripts/check_examples.py
@@ -13,32 +13,9 @@ The dumps need no key. The API needs a personal access token.
 
 pydiscogs has no call to write to Discogs, and none for the marketplace, collections or images. It keeps no search index: to find a record in a dump, you read the dump.
 
-This client is not the `python3-discogs-client` package, and it does not have its interface. This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs. "Discogs" is a trademark of Zink Media, LLC.
+This client is not the `python3-discogs-client` package, and it does not have its interface. It is not affiliated with Discogs.
 
-## Terms
-
-**Dumps.** The [data page](https://data.discogs.com/) says: "This data is made available under the CC0 No Rights Reserved license".
-
-The text of the next two documents was read from copies in the Wayback Machine (API Terms of Use: copy of 4 December 2026; Terms of Service: copy of 2 December 2026), because the site refused a direct request. Read the current text on the site.
-
-**API.** The [API Terms of Use](https://support.discogs.com/hc/en-us/articles/360009334593-API-Terms-of-Use) say:
-
-- Some API data is CC0, and some is "Restricted Data": user data, marketplace data and images. You may not "Transfer Restricted Data to any third party" or "Use Restricted Data for any commercial purposes".
-- "You may not display in any format or to any audience the Content if it is more than six (6) hours older than the information on Our online properties or applications and applications."
-- "You may not cache or store the Content longer than is necessary to provide a service to Your application’s users."
-- You will not "Attempt to or actually circumvent Our rate limits".
-- You will not use automated systems to access, analyze or scrape Discogs "in a way that is inconsistent with these TOU, unless expressly authorized in writing by Us".
-- You may not sell or give the API or its content to a third party.
-- Show "Data provided by Discogs." next to the data, with a link to the Discogs page of the data.
-- Show this notice in your application: "This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC."
-
-**Website.** The [Terms of Service](https://support.discogs.com/hc/en-us/articles/360009334333-Terms-of-Service) say:
-
-- The licence to use the service does not include "any use of data mining, robots, scraping, harvesting, or similar data gathering and extraction tools".
-- You may not reproduce, copy, sell or otherwise use the service or its content for a commercial purpose without the written consent of Discogs.
-- "We strictly prohibit (1) the development of any software program, including, but not limited to, training a machine learning or artificial intelligence (AI) system using the Service content and (2) providing archived or cached data sets containing any Service content to another person or entity."
-
-The same page says that the dumps have the licence that the data page states.
+You are responsible for the [terms of Discogs](https://support.discogs.com/hc/en-us/articles/360009334333-Terms-of-Service). The data dumps are CC0.
 
 ## Install
 

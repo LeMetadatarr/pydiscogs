@@ -34,5 +34,4 @@ The examples of the README and `docs/` are checked by the shared checker in [LeM
 - Never hold a whole dump in memory. `bulk` clears each XML record after it yields it.
 - Tests marked `live` use the network. All other tests and the docs checks do not.
 - A model change changes `docs/models.md`, in both mapping paths (`models.py` and `live.py`).
-- Read the terms in the README before you add a call or a fixture.
 - Never edit `pydiscogs/version.py` or `CHANGELOG.md`. The release workflows write them.

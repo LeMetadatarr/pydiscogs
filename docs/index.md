@@ -9,7 +9,7 @@ see: ../README.md
 
 pydiscogs gives you Discogs records as Python objects, from a whole monthly dump or one API call at a time.
 
-To install it and run a first example, see the [quickstart](../README.md#quickstart). Read the [terms](../README.md#terms) before you use the data.
+To install it and run a first example, see the [quickstart](../README.md#quickstart).
 
 ## Pages
 
