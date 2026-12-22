@@ -47,6 +47,7 @@ There are four dumps: `labels`, `artists`, `masters` and `releases`. Each dump h
 | `export_jsonl(config, path, limit=None, local=None)` | Writes one JSON object for each record and returns the count |
 | `dataset.iter_records(config, limit=None)` | Yields each record as a `dict` |
 | `checksums(year=None)` | Returns the names and keys of the checksum files. It does not read them or check a file |
+| `dataset.streaming_configs()` | Returns the entity name, XML tag and ID field of each dump |
 
 A `Dump` has `key`, `entity`, `date`, `filename` and `download_url`. `DATASET_CONFIGS` lists the four entity names.
 
@@ -54,7 +55,7 @@ With `limit`, `stream` stops the read after that number of records. It has no wa
 
 ## Cache
 
-`download` writes to `PYDISCOGS_CACHE`, or else to `$XDG_CACHE_HOME/pydiscogs`, or else to `~/.cache/pydiscogs`. It writes a `.part` file first. A second call returns the saved file unless `force=True`. It does not resume a part file.
+`download` writes to `PYDISCOGS_CACHE`, or else to `$XDG_CACHE_HOME/pydiscogs`, or else to `~/.cache/pydiscogs`. It writes a `.part` file first. When the file of that name is saved, `download` returns it unless `force=True`. With an entity name, it still asks the index for the latest file, so a later dump gives a new download. It does not resume a part file.
 
 ## Errors and limits
 
@@ -64,6 +65,11 @@ With `limit`, `stream` stops the read after that number of records. It has no wa
 | An unknown entity name | `KeyError` from `stream`, `ValueError` from `export_jsonl` |
 | A connection that ends before the end of the file | No error from `stream`: you get fewer records ([issue 10](https://github.com/LeMetadatarr/pydiscogs/issues/10)) |
 | A cut file on disk | `EOFError` from `stream_local` |
+| A year page with no dump link | `list_dumps` returns `[]`, and `latest_dump` raises `RuntimeError` |
+
+An HTTP error raises, so `[]` from `list_dumps` means that the page held no dump link. A changed page layout also gives `[]`.
+
+The tests read small sample files. They do not read a whole live dump.
 
 ## Transport
 
