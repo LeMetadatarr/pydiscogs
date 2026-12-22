@@ -5,38 +5,26 @@ against the official Discogs database API.
 
 Authentication
 --------------
-A **personal access token** is required for most endpoints.  Obtain one from
+The API needs a **personal access token**: without one it answers HTTP 401,
+and the functions raise :class:`DiscogsAuthError`.  Make a token at
 https://www.discogs.com/settings/developers and export it::
 
     export DISCOGS_TOKEN=your_token_here
 
-Unauthenticated requests are accepted (rate-limited to 25 req/min); with a
-token the limit rises to 60 req/min.  The token is read from the
-``DISCOGS_TOKEN`` environment variable at module import time and can be
-overridden by passing ``token=`` to any function.
+The token is read from ``DISCOGS_TOKEN`` at each call.  ``token=`` overrides
+it.
 
 Rate limiting
 -------------
-When the API returns HTTP 429 the client backs off for ``_RETRY_DELAY`` seconds
-and retries once.  For sustained high-volume usage, set ``PYDISCOGS_ANON=1`` to
-route through rotating proxies (requires ``anon_requests``).
+When the API returns HTTP 429 the client waits ``_RETRY_DELAY`` seconds and
+retries once.  With ``PYDISCOGS_ANON=1`` each request goes through another
+proxy (needs the ``anon`` extra).
 
 User-Agent
 ----------
 Discogs requires a meaningful User-Agent string.  This module sends::
 
     pydiscogs/<version> +https://github.com/LeMetadatarr/pydiscogs
-
-Verified live
--------------
-The following endpoints were verified by direct HTTP calls during development
-(no token required for individual-entity GETs):
-
-- ``GET /artists/{id}``
-- ``GET /releases/{id}``
-- ``GET /masters/{id}``
-- ``GET /labels/{id}``
-- ``GET /database/search``  (unauthenticated, returns paginated results)
 """
 from __future__ import annotations
 
@@ -44,6 +32,9 @@ import os
 import time
 from typing import Any, Dict, Iterator, List, Optional
 
+import requests
+
+from pydiscogs import transport
 from pydiscogs.models import Artist, ArtistCredit, Label, Master, Release, ReleaseFormat, Track
 from pydiscogs._clean import clean_str, dedupe, parse_year, to_int
 from pydiscogs.version import __version__
@@ -62,6 +53,10 @@ _REQUEST_DELAY: float = 1.1  # polite default: ~54 req/min (below the 60 authed 
 _last_request: float = 0.0
 
 
+class DiscogsAuthError(requests.HTTPError):
+    """The API answered 401: the token is missing or not valid."""
+
+
 def _throttle() -> None:
     global _last_request
     elapsed = time.time() - _last_request
@@ -71,17 +66,7 @@ def _throttle() -> None:
 
 
 def _get_session():
-    """Return a requests Session (CloudflareSession if available)."""
-    try:
-        from unblock_requests import CloudflareSession
-        s = CloudflareSession()
-        s.headers["User-Agent"] = _USER_AGENT
-        return s
-    except ImportError:
-        import requests
-        s = requests.Session()
-        s.headers["User-Agent"] = _USER_AGENT
-        return s
+    return transport.new_session({"User-Agent": _USER_AGENT})
 
 
 _session = None
@@ -114,6 +99,11 @@ def _api_get(path: str, params: Optional[Dict[str, Any]] = None,
         _throttle()
         resp = sess.get(url, params=params or {}, headers=hdrs, timeout=30)
 
+    if resp.status_code == 401:
+        raise DiscogsAuthError(
+            "Discogs answered 401. Set DISCOGS_TOKEN or pass token=. Make a "
+            "personal access token at https://www.discogs.com/settings/developers",
+            response=resp)
     resp.raise_for_status()
     return resp.json()
 
@@ -376,9 +366,7 @@ def search(
         format: Filter by format name (e.g. ``"Vinyl"``).
         per_page: Results per page (1–100, default 50).
         page: Page number (default 1).
-        token: Discogs personal access token.  Search **requires** a token;
-            unauthenticated requests are accepted by the API but return fewer
-            results and are more aggressively rate-limited.
+        token: Discogs personal access token.
 
     Returns:
         Dict with keys ``"results"`` (list of result dicts) and

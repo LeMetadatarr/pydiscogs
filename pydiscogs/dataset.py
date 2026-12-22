@@ -8,6 +8,7 @@ iterate or to build a ``datasets.IterableDataset``.
 from __future__ import annotations
 
 import json
+import os
 from typing import Dict, Iterator, List, Optional
 
 from pydiscogs import bulk
@@ -43,15 +44,26 @@ def export_jsonl(
 
     Returns:
         The number of records written.
+
+    If the export fails, no partial file is left and an earlier file stays.
     """
     if config not in DATASET_CONFIGS:
         raise ValueError(f"unknown config {config!r}; expected {DATASET_CONFIGS}")
     n = 0
     source = bulk.stream(config, limit=limit, local=local)
-    with open(path, "w", encoding="utf-8") as fh:
-        for record in source:
-            fh.write(json.dumps(record.as_dict, ensure_ascii=False) + "\n")
-            n += 1
+    # A pipe or a device is written directly; a file appears only when complete.
+    direct = os.path.exists(path) and not os.path.isfile(path)
+    target = path if direct else f"{path}.part"
+    try:
+        with open(target, "w", encoding="utf-8") as fh:
+            for record in source:
+                fh.write(json.dumps(record.as_dict, ensure_ascii=False) + "\n")
+                n += 1
+        if not direct:
+            os.replace(target, path)
+    finally:
+        if not direct and os.path.exists(target):
+            os.remove(target)
     return n
 
 

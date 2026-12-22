@@ -51,6 +51,7 @@ from pydiscogs.live import (
     get_label,
     search,
     search_iter,
+    DiscogsAuthError,
 )
 
 __all__ = [
@@ -105,4 +106,5 @@ __all__ = [
     "get_label",
     "search",
     "search_iter",
+    "DiscogsAuthError",
 ]

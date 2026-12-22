@@ -63,45 +63,47 @@ def use_requests(enabled: bool = True) -> None:
     reset_session()
 
 
-def _make_session() -> Any:
-    if not _force_requests:
-        try:
-            from unblock_requests import CloudflareSession
+def new_session(headers: Dict[str, str], plain: bool = False) -> Any:
+    """Build a session with ``headers``.
 
-            def _new_cf() -> Any:
-                s = CloudflareSession()
-                s.headers.update(_HEADERS)
-                return s
+    With ``PYDISCOGS_ANON`` set, each request goes through another proxy.
 
-            # Optional IP rotation to handle 429 back-off. Off by default
-            # (free-proxy rotation is slow); enable with PYDISCOGS_ANON=1
-            # — anon_requests composes with CloudflareSession via session_factory,
-            # giving rotating-IP + consistent headers together.
-            if os.environ.get("PYDISCOGS_ANON"):
-                try:
-                    from anon_requests import RotatingProxySession, ProxyType
+    Args:
+        headers: Headers of every request.
+        plain: Use ``requests`` instead of ``CloudflareSession``.
 
-                    return RotatingProxySession(
-                        proxy_type=ProxyType.SOCKS5,
-                        validate=True,
-                        session_factory=_new_cf,
-                    )
-                except ImportError:
-                    pass
-            return _new_cf()
-        except ImportError:
-            pass
+    Raises:
+        ImportError: ``PYDISCOGS_ANON`` is set and the ``anon`` extra is missing.
+    """
     import requests
 
-    session = requests.Session()
-    session.headers.update(_HEADERS)
-    return session
+    factory = requests.Session
+    if not plain:
+        try:
+            from unblock_requests import CloudflareSession as factory
+        except ImportError:
+            pass
+
+    def build() -> Any:
+        session = factory()
+        session.headers.update(headers)
+        return session
+
+    if not os.environ.get("PYDISCOGS_ANON"):
+        return build()
+    try:
+        from anon_requests import ProxyType, RotatingProxySession
+    except ImportError as exc:
+        raise ImportError(
+            "PYDISCOGS_ANON needs the 'anon' extra: anon_requests>=1.0.0a5") from exc
+    return RotatingProxySession(
+        proxy_type=ProxyType.SOCKS5, validate=True, session_factory=build)
 
 
 def get_session() -> Any:
     global _session
     if _session is None:
-        _session = _make_session()
+        _session = new_session(_HEADERS, plain=_force_requests)
     return _session
 
 

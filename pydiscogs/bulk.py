@@ -139,7 +139,8 @@ def resolve(name_or_key: str) -> Dump:
 def download(name: str, force: bool = False, chunk_size: int = 1 << 20) -> str:
     """Download a whole dump to the cache dir and return the local path.
 
-    Resumes / skips if the file already exists (unless ``force``). This pulls
+    Skips the download if the file already exists (unless ``force``). The file
+    gets its name only after the gzip stream is checked to the end. This pulls
     the entire multi-GB object — prefer :func:`stream` unless you genuinely need
     the file on disk.
 
@@ -147,6 +148,9 @@ def download(name: str, force: bool = False, chunk_size: int = 1 << 20) -> str:
         name: Entity name or full object key (see :func:`resolve`).
         force: Re-download even if a cached copy exists.
         chunk_size: Streaming write chunk size in bytes.
+
+    Raises:
+        EOFError: the download ended early. No file is left.
     """
     dump = resolve(name)
     dest = os.path.join(_cache_dir(), dump.filename)
@@ -156,12 +160,18 @@ def download(name: str, force: bool = False, chunk_size: int = 1 << 20) -> str:
     resp = transport.open_stream(dump.key)
     try:
         with open(tmp, "wb") as fh:
-            for chunk in resp.iter_content(chunk_size):
-                if chunk:
+            def saved() -> Iterator[bytes]:
+                for chunk in resp.iter_content(chunk_size):
                     fh.write(chunk)
+                    yield chunk
+
+            for _ in _inflate(saved()):
+                pass
+        os.replace(tmp, dest)
     finally:
         resp.close()
-    os.replace(tmp, dest)
+        if os.path.exists(tmp):
+            os.remove(tmp)
     return dest
 
 
@@ -180,45 +190,61 @@ def _parse_xml_chunks(
     flat no matter how large the dump is.
     """
     parser = ET.XMLPullParser(events=("start", "end"))
+
+    def events():
+        for data in xml_chunks:
+            if data:
+                parser.feed(data)
+                yield from parser.read_events()
+        parser.close()  # raises ParseError if the document is not complete
+        yield from parser.read_events()
+
     count = 0
     depth = 0
     root = None
-    for data in xml_chunks:
-        if not data:
+    for event, elem in events():
+        if event == "start":
+            if root is None:
+                root = elem  # the dump's <labels>/<releases>/... root
+            depth += 1
             continue
-        parser.feed(data)
-        for event, elem in parser.read_events():
-            if event == "start":
-                if root is None:
-                    root = elem  # the dump's <labels>/<releases>/... root
-                depth += 1
-                continue
-            # event == "end"
-            depth -= 1
-            # A record element sits at depth 1 (root is depth 0 after its end,
-            # so a top-level record's end event fires when depth drops to 1).
-            if elem.tag != record_tag or depth != 1:
-                continue
-            yield model.from_element(elem)
-            count += 1
-            elem.clear()
-            # Detach already-processed records from the root so the parser's
-            # retained tree does not grow across millions of records.
-            if root is not None:
-                root.clear()
-            if limit is not None and count >= limit:
-                return
+        # event == "end"
+        depth -= 1
+        # A record element sits at depth 1 (root is depth 0 after its end,
+        # so a top-level record's end event fires when depth drops to 1).
+        if elem.tag != record_tag or depth != 1:
+            continue
+        yield model.from_element(elem)
+        count += 1
+        elem.clear()
+        # Detach already-processed records from the root so the parser's
+        # retained tree does not grow across millions of records.
+        if root is not None:
+            root.clear()
+        if limit is not None and count >= limit:
+            return
 
 
 def _inflate(compressed_chunks: Iterator[bytes]) -> Iterator[bytes]:
-    """Incrementally gunzip a stream of compressed chunks into XML bytes."""
+    """Incrementally gunzip a stream of compressed chunks into XML bytes.
+
+    Raises:
+        EOFError: the chunks end before the gzip stream does.
+    """
     decomp = zlib.decompressobj(_GZIP_WBITS)
     for compressed in compressed_chunks:
-        if not compressed:
-            continue
-        data = decomp.decompress(compressed)
-        if data:
-            yield data
+        while compressed:
+            if decomp.eof:  # zero padding, or a further gzip member
+                compressed = compressed.lstrip(b"\0")
+                if not compressed:
+                    break
+                decomp = zlib.decompressobj(_GZIP_WBITS)
+            data = decomp.decompress(compressed)
+            if data:
+                yield data
+            compressed = decomp.unused_data
+    if not decomp.eof:
+        raise EOFError("the dump ended before the end of its gzip stream")
 
 
 def stream(name: str, limit: Optional[int] = None, local: Optional[str] = None):
@@ -237,6 +263,9 @@ def stream(name: str, limit: Optional[int] = None, local: Optional[str] = None):
 
     Yields:
         :class:`~pydiscogs.models.Artist` / ``Label`` / ``Master`` / ``Release``.
+
+    Raises:
+        EOFError: the dump ended early and ``limit`` was not reached.
     """
     if local:
         # Offline/cached path: the entity is taken from ``name`` (no network),
