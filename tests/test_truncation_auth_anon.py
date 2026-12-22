@@ -216,3 +216,164 @@ def test_anon_without_the_extra_raises(monkeypatch):
     monkeypatch.setattr(transport, "_session", None)
     with pytest.raises(ImportError, match="anon"):
         transport.get_session()
+
+
+class _Fetches:
+    def __init__(self, data):
+        self.data, self.count = data, 0
+
+    def __call__(self, key):
+        self.count += 1
+        return _Body(self.data)
+
+
+@pytest.fixture
+def cached(monkeypatch, tmp_path):
+    monkeypatch.setenv("PYDISCOGS_CACHE", str(tmp_path))
+    fetches = _Fetches(DUMP)
+    monkeypatch.setattr(transport, "open_stream", fetches)
+    return tmp_path / KEY.rsplit("/", 1)[-1], fetches
+
+
+@pytest.mark.parametrize("bad", [DUMP[:len(DUMP) // 2], b"", b"not a gzip file"],
+                         ids=["cut", "empty", "garbage"])
+def test_bad_cached_dump_is_fetched_again(cached, bad):
+    path, fetches = cached
+    path.write_bytes(bad)
+    pydiscogs.download(KEY)
+    assert (path.read_bytes(), fetches.count) == (DUMP, 1)
+
+
+def test_cached_dump_is_checked_once(cached, monkeypatch):
+    path, fetches = cached
+    path.write_bytes(DUMP)
+    checks = []
+    inflate = bulk._inflate
+    monkeypatch.setattr(bulk, "_inflate",
+                        lambda chunks: checks.append(1) or inflate(chunks))
+    pydiscogs.download(KEY)
+    pydiscogs.download(KEY)
+    assert (len(checks), fetches.count) == (1, 0)
+
+
+def test_dump_cut_after_its_check_is_fetched_again(cached):
+    path, fetches = cached
+    pydiscogs.download(KEY)
+    path.write_bytes(DUMP[:100])
+    pydiscogs.download(KEY)
+    assert (path.read_bytes(), fetches.count) == (DUMP, 2)
+
+
+@pytest.fixture
+def guard():
+    """Fail instead of hanging if a request does not end."""
+    import signal
+
+    def ring(signum, frame):
+        raise BaseException("the request did not end")
+
+    old = signal.signal(signal.SIGALRM, ring)
+    signal.alarm(20)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, old)
+
+
+def _proxies(monkeypatch, url):
+    """Make ``url`` the only public proxy; ``None`` means that there is none."""
+    from anon_requests import NoMoreProxies, proxy as anon_proxy
+
+    asked = []
+
+    class Provider:
+        used_proxies = []
+
+        def __init__(self, **kwargs):
+            pass
+
+        def validate(self):
+            pass
+
+        def remove_bad_proxies(self):
+            pass
+
+        def get(self, **kwargs):
+            asked.append(1)
+            if url is None:
+                raise NoMoreProxies
+            return {"urls": {"http": url, "https": url}}
+
+    monkeypatch.setattr(anon_proxy, "ProxyLeech", Provider)
+    monkeypatch.setenv("PYDISCOGS_ANON", "1")
+    monkeypatch.setattr(live, "_session", None)
+    monkeypatch.setattr(live, "_REQUEST_DELAY", 0.0)
+    monkeypatch.setattr(live, "API_BASE", "http://api.invalid")
+    for var in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(var, raising=False)
+    return asked
+
+
+def test_dead_proxy_gives_up_after_the_limit(monkeypatch, guard):
+    import socket
+
+    closed = socket.socket()
+    closed.bind(("127.0.0.1", 0))  # bound and not listening: refused
+    asked = _proxies(monkeypatch, "http://127.0.0.1:%d" % closed.getsockname()[1])
+    try:
+        with pytest.raises(requests.exceptions.ProxyError,
+                           match="no proxy worked in 10 tries"):
+            pydiscogs.get_artist(7)
+    finally:
+        closed.close()
+    assert len(asked) == 21  # one for the session; rotate() asks twice a try
+
+
+def test_no_proxy_at_all_raises(monkeypatch, guard):
+    _proxies(monkeypatch, None)
+    with pytest.raises(requests.exceptions.ProxyError, match="no proxy worked"):
+        pydiscogs.get_artist(7)
+
+
+def test_dump_is_streamed_not_loaded(monkeypatch, guard):
+    """The server holds the second half until the first records are read."""
+    from unblock_requests import CloudflareSession
+
+    release = threading.Event()
+    # The client reads in blocks of 64 KiB, so each half must be larger.
+    big = gzip.compress(("<labels>" + "".join(
+        f"<label><id>{i}</id><name>{_rng.getrandbits(128):x}</name></label>"
+        for i in range(1, 16001)) + "</labels>").encode())
+    assert len(big) > 3 * (1 << 16)
+
+    class Halves(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(big)))
+            self.end_headers()
+            self.wfile.write(big[:len(big) // 2])
+            self.wfile.flush()
+            release.wait(5)
+
+        def log_message(self, *args):
+            pass
+
+    def buffering_curl(self, method, url, **kwargs):
+        """As the curl_cffi path does: the whole body is read first."""
+        kwargs.pop("stream", None)
+        return requests.Session.request(self, method, url, timeout=2)
+
+    monkeypatch.setattr(CloudflareSession, "_via_curl", buffering_curl)
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Halves)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(transport, "BASE_URL",
+                        "http://127.0.0.1:%d/" % server.server_address[1])
+    monkeypatch.setattr(transport, "_session", None)
+    monkeypatch.setattr(transport, "_force_requests", False)
+    try:
+        assert [r.id for r in pydiscogs.stream(KEY, limit=3)] == [1, 2, 3]
+        assert not release.is_set()
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()

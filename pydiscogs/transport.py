@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
+
+import requests
 
 # Cloudflare-fronted directory index + download front for the dumps bucket.
 BASE_URL = "https://data.discogs.com/"
@@ -39,6 +41,9 @@ _HEADERS = {
     ),
     "Accept": "*/*",
 }
+
+#: Proxies tried for one request with ``PYDISCOGS_ANON``.
+PROXY_TRIES = 10
 
 _session: Optional[Any] = None
 _last_request: float = 0.0
@@ -63,6 +68,31 @@ def use_requests(enabled: bool = True) -> None:
     reset_session()
 
 
+class _ProxiedSession:
+    """``RotatingProxySession`` with a limit: its own ``get`` retries for ever."""
+
+    def __init__(self, build: Callable[[], Any]) -> None:
+        from anon_requests import ProxyType, RotatingProxySession
+
+        try:
+            self.rotator = RotatingProxySession(
+                proxy_type=ProxyType.SOCKS5, validate=True, session_factory=build)
+        except Exception as exc:
+            raise requests.exceptions.ProxyError("no proxy worked: none found") from exc
+
+    def get(self, url: str, **kwargs: Any) -> Any:
+        kwargs.setdefault("timeout", 30)
+        error: Optional[Exception] = None
+        for _ in range(PROXY_TRIES):
+            try:
+                self.rotator.rotate()
+                return self.rotator.session.get(url, **kwargs)
+            except Exception as exc:  # any failure of one proxy
+                error = exc
+        raise requests.exceptions.ProxyError(
+            f"no proxy worked in {PROXY_TRIES} tries: {error!r}") from error
+
+
 def new_session(headers: Dict[str, str], plain: bool = False) -> Any:
     """Build a session with ``headers``.
 
@@ -74,15 +104,22 @@ def new_session(headers: Dict[str, str], plain: bool = False) -> Any:
 
     Raises:
         ImportError: ``PYDISCOGS_ANON`` is set and the ``anon`` extra is missing.
+        requests.exceptions.ProxyError: no proxy worked (also from ``get``).
     """
-    import requests
-
     factory = requests.Session
     if not plain:
         try:
-            from unblock_requests import CloudflareSession as factory
+            from unblock_requests import CloudflareSession
         except ImportError:
             pass
+        else:
+            class factory(CloudflareSession):
+                def request(self, method: str, url: str, **kwargs: Any) -> Any:
+                    # CloudflareSession reads the whole body before it returns;
+                    # a dump is gigabytes.
+                    if kwargs.get("stream"):
+                        return requests.Session.request(self, method, url, **kwargs)
+                    return super().request(method, url, **kwargs)
 
     def build() -> Any:
         session = factory()
@@ -92,12 +129,10 @@ def new_session(headers: Dict[str, str], plain: bool = False) -> Any:
     if not os.environ.get("PYDISCOGS_ANON"):
         return build()
     try:
-        from anon_requests import ProxyType, RotatingProxySession
+        return _ProxiedSession(build)
     except ImportError as exc:
         raise ImportError(
             "PYDISCOGS_ANON needs the 'anon' extra: anon_requests>=1.0.0a5") from exc
-    return RotatingProxySession(
-        proxy_type=ProxyType.SOCKS5, validate=True, session_factory=build)
 
 
 def get_session() -> Any:

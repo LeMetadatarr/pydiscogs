@@ -136,11 +136,40 @@ def resolve(name_or_key: str) -> Dump:
     return latest_dump(name_or_key)
 
 
+def _stamp(path: str) -> str:
+    info = os.stat(path)
+    return f"{info.st_size} {info.st_mtime_ns}"
+
+
+def _mark_complete(path: str) -> None:
+    with open(path + ".ok", "w", encoding="ascii") as fh:
+        fh.write(_stamp(path))
+
+
+def _is_complete(path: str) -> bool:
+    """Whether the cached gzip file is whole. A passed check is remembered."""
+    try:
+        with open(path + ".ok", encoding="ascii") as fh:
+            if fh.read() == _stamp(path):
+                return True
+    except FileNotFoundError:
+        pass
+    try:
+        with open(path, "rb") as fh:
+            for _ in _inflate(iter(lambda: fh.read(1 << 20), b"")):
+                pass
+    except (EOFError, zlib.error):
+        return False
+    _mark_complete(path)
+    return True
+
+
 def download(name: str, force: bool = False, chunk_size: int = 1 << 20) -> str:
     """Download a whole dump to the cache dir and return the local path.
 
-    Skips the download if the file already exists (unless ``force``). The file
-    gets its name only after the gzip stream is checked to the end. This pulls
+    A cached file is used only if its gzip stream is complete; a cut file is
+    fetched again. The check reads the whole file once, and its result is kept
+    in ``<file>.ok``. This pulls
     the entire multi-GB object — prefer :func:`stream` unless you genuinely need
     the file on disk.
 
@@ -154,7 +183,7 @@ def download(name: str, force: bool = False, chunk_size: int = 1 << 20) -> str:
     """
     dump = resolve(name)
     dest = os.path.join(_cache_dir(), dump.filename)
-    if os.path.exists(dest) and not force:
+    if os.path.exists(dest) and not force and _is_complete(dest):
         return dest
     tmp = dest + ".part"
     resp = transport.open_stream(dump.key)
@@ -168,6 +197,7 @@ def download(name: str, force: bool = False, chunk_size: int = 1 << 20) -> str:
             for _ in _inflate(saved()):
                 pass
         os.replace(tmp, dest)
+        _mark_complete(dest)
     finally:
         resp.close()
         if os.path.exists(tmp):
