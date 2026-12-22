@@ -64,7 +64,7 @@ With `limit`, `stream` stops the read after that number of records. It has no wa
 | Case | What you get |
 | :--- | :--- |
 | An HTTP error, such as 429 (too many requests) | `requests.HTTPError`. The dump transport does not retry |
-| A bot challenge page | `RuntimeError` |
+| A bot challenge page | `RuntimeError`. In place of a dump file, `zlib.error` |
 | An unknown entity name | `KeyError` from `stream`, `ValueError` from `export_jsonl` |
 | A connection that ends before the end of the file | `EOFError` from `stream` and `download`. `download` leaves no file |
 | A cut file on disk | `EOFError` from `stream_local` |
@@ -88,7 +88,7 @@ The dump requests use `unblock_requests.CloudflareSession` with a Firefox `User-
 | `HTTPS_PROXY` | The proxy, as for `requests` |
 | `PYDISCOGS_ANON=1` | Sends each request through another proxy. It needs `anon_requests` (extra `anon`) |
 
-The timeout of a file download is 120 seconds. There is no option for it. A listing request has no timeout.
+The timeout of a file download is 120 seconds. There is no option for it. A listing request has no timeout, or 30 seconds with `curl_cffi`.
 
 ---
 [Home](index.md) · [Next →](live-api.md)

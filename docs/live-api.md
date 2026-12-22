@@ -59,7 +59,7 @@ An HTTP error raises `requests.HTTPError`, for example 404 or 500, and `DiscogsA
 
 A search with no match returns an empty `results` list. A failed search raises. A `get_` call never returns `None`: an unknown ID raises. `search_iter` can raise after it gave some results, when a later page fails.
 
-The client waits 1.1 seconds between API calls. There is no option for this delay. Discogs allows 60 requests per minute with a token, and 25 without one. The `X-Discogs-Ratelimit` response header states your limit.
+The client waits 1.1 seconds between API calls. There is no option for this delay. Discogs allows 60 requests per minute with a token. The `X-Discogs-Ratelimit` response header states your limit.
 
 The timeout is 30 seconds. `HTTPS_PROXY` sets a proxy. `set_delay`, `use_requests` and `reset_session` change only the dump requests, not these calls.
 
