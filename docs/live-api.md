@@ -11,7 +11,7 @@ Four calls get one record by its ID, and two calls search. They ask `api.discogs
 
 ## Token
 
-The API answers 401 to a request without a token ([issue 11](https://github.com/LeMetadatarr/pydiscogs/issues/11)). Make a personal access token in the [developer settings](https://www.discogs.com/settings/developers) of your Discogs account. Then set it:
+The API answers 401 to a request without a token, and the call raises `DiscogsAuthError`, a `requests.HTTPError`. Make a personal access token in the [developer settings](https://www.discogs.com/settings/developers) of your Discogs account. Then set it:
 
 ```bash
 export DISCOGS_TOKEN=your_token_here
@@ -55,13 +55,15 @@ The search filters are `type`, `title`, `artist`, `label`, `genre`, `style`, `co
 
 ## Errors and rate limit
 
-An HTTP error raises `requests.HTTPError`, for example 401, 404 or 500. A bot challenge page raises `RuntimeError`. On 429 the client waits 5 seconds and tries one more time.
+An HTTP error raises `requests.HTTPError`, for example 404 or 500, and `DiscogsAuthError` for 401. A bot challenge page raises `RuntimeError`. On 429 the client waits 5 seconds and tries one more time.
 
 A search with no match returns an empty `results` list. A failed search raises. A `get_` call never returns `None`: an unknown ID raises. `search_iter` can raise after it gave some results, when a later page fails.
 
 The client waits 1.1 seconds between API calls. There is no option for this delay. Discogs allows 60 requests per minute with a token, and 25 without one. The `X-Discogs-Ratelimit` response header states your limit.
 
-The timeout is 30 seconds. `HTTPS_PROXY` sets a proxy. `set_delay`, `use_requests` and `PYDISCOGS_ANON` change only the dump requests, not these calls ([issue 12](https://github.com/LeMetadatarr/pydiscogs/issues/12)).
+The timeout is 30 seconds. `HTTPS_PROXY` sets a proxy. `set_delay`, `use_requests` and `reset_session` change only the dump requests, not these calls.
+
+With `PYDISCOGS_ANON=1` and the extra `anon`, each request goes through another proxy, with your token. Set it before the first call. Without the extra, the call raises `ImportError`. When no proxy works, the call raises `requests.exceptions.ProxyError`.
 
 The client keeps no cache of responses.
 

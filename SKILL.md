@@ -12,7 +12,7 @@ pydiscogs is not on PyPI. Install it from a clone, as the [README](README.md#ins
 
 ## Before you call
 
-- The API needs a personal access token in `DISCOGS_TOKEN`, or in the `token=` argument. Without it the API answers 401. See [Call the API](docs/live-api.md).
+- The API needs a personal access token in `DISCOGS_TOKEN`, or in the `token=` argument. Without it the call raises `DiscogsAuthError`. See [Call the API](docs/live-api.md).
 - The dumps need no token. They are large, so set `limit=` when you stream. See [Read the dumps](docs/dumps.md).
 
 ## Operations

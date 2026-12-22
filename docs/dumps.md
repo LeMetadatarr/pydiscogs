@@ -55,7 +55,9 @@ With `limit`, `stream` stops the read after that number of records. It has no wa
 
 ## Cache
 
-`download` writes to `PYDISCOGS_CACHE`, or else to `$XDG_CACHE_HOME/pydiscogs`, or else to `~/.cache/pydiscogs`. It writes a `.part` file first. When the file of that name is saved, `download` returns it unless `force=True`. With an entity name, it still asks the index for the latest file, so a later dump gives a new download. It does not resume a part file.
+`download` writes to `PYDISCOGS_CACHE`, or else to `$XDG_CACHE_HOME/pydiscogs`, or else to `~/.cache/pydiscogs`. It writes a `.part` file first, and renames it when the dump is whole. When a whole file of that name is saved, `download` returns it unless `force=True`. A cut file is downloaded again. The check reads the whole file once and keeps the result in `<file>.ok`. With an entity name, it still asks the index for the latest file, so a later dump gives a new download. It does not resume a part file. A killed process can leave one: the next `download` of that file removes part files older than one hour.
+
+`export_jsonl` writes a part file in the same way. A failed export keeps the earlier file at `path`.
 
 ## Errors and limits
 
@@ -64,8 +66,10 @@ With `limit`, `stream` stops the read after that number of records. It has no wa
 | An HTTP error, such as 429 (too many requests) | `requests.HTTPError`. The dump transport does not retry |
 | A bot challenge page | `RuntimeError` |
 | An unknown entity name | `KeyError` from `stream`, `ValueError` from `export_jsonl` |
-| A connection that ends before the end of the file | No error from `stream`: you get fewer records ([issue 10](https://github.com/LeMetadatarr/pydiscogs/issues/10)) |
+| A connection that ends before the end of the file | `EOFError` from `stream` and `download`. `download` leaves no file |
 | A cut file on disk | `EOFError` from `stream_local` |
+| `PYDISCOGS_ANON` set and no proxy works | `requests.exceptions.ProxyError` |
+| `PYDISCOGS_ANON` set without the extra `anon` | `ImportError` |
 | A year page with no dump link | `list_dumps` returns `[]`, and `latest_dump` raises `RuntimeError` |
 
 `[]` from `list_dumps` means that the year page linked no dump of the asked `entity`. A wrong `entity` name gives `[]` too. When the index page shows no year, `list_dumps()` raises `RuntimeError`. A year page with a changed layout gives `[]`.
@@ -74,7 +78,7 @@ The tests read small sample files. They do not read a whole live dump.
 
 ## Transport
 
-The dump requests use `unblock_requests.CloudflareSession` with a Firefox `User-Agent`. That class is a `requests.Session` that can also pass bot checks. With `curl_cffi` installed, it sends requests that look like a Chrome browser. Its environment variables (`UNBLOCK_REQUESTS_TRANSPORT` and others) select other routes, such as a solver service or the Wayback Machine.
+The dump requests use `unblock_requests.CloudflareSession` with a Firefox `User-Agent`. That class is a `requests.Session` that can also pass bot checks. With `curl_cffi` installed, it sends requests that look like a Chrome browser. Its environment variables (`UNBLOCK_REQUESTS_TRANSPORT` and others) select other routes, such as a solver service or the Wayback Machine. The download of a dump file is the exception: it uses `requests` alone, so that the file is not held in memory.
 
 | Setting | Effect |
 | :--- | :--- |
@@ -82,7 +86,7 @@ The dump requests use `unblock_requests.CloudflareSession` with a Firefox `User-
 | `use_requests(True)` | Uses a plain `requests.Session` |
 | `reset_session()` | Makes a new session at the next request |
 | `HTTPS_PROXY` | The proxy, as for `requests` |
-| `PYDISCOGS_ANON=1` | Sends dump requests through rotating proxies, when `anon_requests` is installed (extra `anon`) |
+| `PYDISCOGS_ANON=1` | Sends each request through another proxy. It needs `anon_requests` (extra `anon`) |
 
 The timeout of a file download is 120 seconds. There is no option for it. A listing request has no timeout.
 
