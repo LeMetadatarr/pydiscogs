@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.4a2](https://github.com/LeMetadatarr/pydiscogs/tree/0.0.4a2) (2026-12-22)
+
+[Full Changelog](https://github.com/LeMetadatarr/pydiscogs/compare/0.0.4a1...0.0.4a2)
+
+**Merged pull requests:**
+
+- docs: README, docs index, navigation and agent hints [\#13](https://github.com/LeMetadatarr/pydiscogs/pull/13) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.0.4a1](https://github.com/LeMetadatarr/pydiscogs/tree/0.0.4a1) (2026-12-22)
 
 [Full Changelog](https://github.com/LeMetadatarr/pydiscogs/compare/0.0.3a1...0.0.4a1)
