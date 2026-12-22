@@ -1,76 +1,98 @@
 # pydiscogs
+<!-- agent-hint
+covers: what pydiscogs is, the terms of Discogs, how to install it and one first run
+source: pydiscogs/__init__.py, pydiscogs/bulk.py, pydiscogs/live.py, pyproject.toml
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: docs/index.md
+-->
 
-pydiscogs is a streaming Python client for the Discogs monthly data dumps. The dumps live at [data.discogs.com](https://data.discogs.com/). They are the official, key-free, CC0 bulk export of the Discogs music database (Artists, Labels, Masters, Releases).
+pydiscogs is a Python client for [Discogs](https://www.discogs.com). It reads the monthly [data dumps](https://data.discogs.com/) of artists, labels, masters and releases, one record at a time. It also calls the [Discogs API](https://www.discogs.com/developers/) for single records and search.
 
-The dumps are gzip-compressed XML, multiple gigabytes each. The Releases dump is about 10 GB. pydiscogs stream-parses them.
+The dumps need no key. The API needs a personal access token.
 
-It inflates and parses the XML incrementally over HTTP. It clears each record as soon as it yields the record, so memory stays flat. A smoke run reads only the first few KB off the socket, never the whole file.
+pydiscogs has no call to write to Discogs, and none for the marketplace, collections or images. It keeps no search index: to find a record in a dump, you read the dump.
+
+This client is not the `python3-discogs-client` package, and it does not have its interface. This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs. "Discogs" is a trademark of Zink Media, LLC.
+
+## Terms
+
+**Dumps.** The [data page](https://data.discogs.com/) says: "This data is made available under the CC0 No Rights Reserved license".
+
+**API.** The [API Terms of Use](https://support.discogs.com/hc/en-us/articles/360009334593-API-Terms-of-Use) say:
+
+- Some API data is CC0, and some is "Restricted Data": user data, marketplace data and images. You may not "Transfer Restricted Data to any third party" or "Use Restricted Data for any commercial purposes".
+- "You may not display in any format or to any audience the Content if it is more than six (6) hours older than the information on Our online properties or applications and applications."
+- "You may not cache or store the Content longer than is necessary to provide a service to Your application’s users."
+- You will not "Attempt to or actually circumvent Our rate limits".
+- You will not use automated systems to access, analyze or scrape Discogs "in a way that is inconsistent with these TOU, unless expressly authorized in writing by Us".
+- You may not sell or give the API or its content to a third party.
+- Show "Data provided by Discogs." next to the data, with a link to the Discogs page of the data.
+- Show this notice in your application: "This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC."
+
+**Website.** The [Terms of Service](https://support.discogs.com/hc/en-us/articles/360009334333-Terms-of-Service) say:
+
+- The licence to use the service does not include "any use of data mining, robots, scraping, harvesting, or similar data gathering and extraction tools".
+- "The Service, including the content therein, may not be reproduced, duplicated, copied, sold, resold, visited, or otherwise exploited for any commercial purpose without Our express written consent."
+- "We strictly prohibit (1) the development of any software program, including, but not limited to, training a machine learning or artificial intelligence (AI) system using the Service content and (2) providing archived or cached data sets containing any Service content to another person or entity."
+
+The same page says that the dumps have the licence that the data page states.
 
 ## Install
 
+You need Python 3.11 or later. pydiscogs is not on PyPI, so install from a clone.
+
 ```bash
-pip install -e .
-pip install -e ".[lxml]"      # optional faster XML
-pip install -e ".[dataset]"   # optional HuggingFace datasets
-pip install -e ".[test]"      # pytest
+git clone https://github.com/LeMetadatarr/pydiscogs
+cd pydiscogs
+uv venv
+source .venv/bin/activate
+uv pip install --prerelease=allow .
 ```
 
-pydiscogs requires Python 3.8 or later. HTTP goes through `unblock_requests.CloudflareSession` (the dump index is Cloudflare-fronted).
+## Quickstart
 
-## Quick start
+This example makes a sample dump file with two labels, then reads it. It needs no network.
 
 ```python
+import gzip
+
 import pydiscogs
-# what dumps are available this year?
-for d in pydiscogs.list_dumps():
-    print(d.date, d.entity, d.filename)
-# stream the first 100 labels, no full download
-for label in pydiscogs.stream("labels", limit=100):
+
+xml = "<labels><label><id>1</id><name>Sample One</name></label><label><id>2</id><name>Sample Two</name></label></labels>"
+with gzip.open("labels.xml.gz", "wt", encoding="utf-8") as file:
+    file.write(xml)
+
+for label in pydiscogs.stream_local("labels.xml.gz", "labels"):
     print(label.id, label.name)
-# flat str->str dict of namespaced external IDs, anchor key discogs_id
-release = next(pydiscogs.stream("releases", limit=1))
-print(pydiscogs.release_to_extra(release))
-# {'discogs_release_id': '...', 'discogs_master_id': '...', ...}
 ```
 
-## Entities and canonical ids
-
-| dump        | model     | canonical id          |
-| ----------- | --------- | ---------------------- |
-| `artists`   | `Artist`  | `discogs_artist_id`   |
-| `labels`    | `Label`   | `discogs_label_id`    |
-| `masters`   | `Master`  | `discogs_master_id`   |
-| `releases`  | `Release` | `discogs_release_id`  |
-
-`discogs_artist_id`, `discogs_release_id`, and `discogs_master_id` are the de-facto join keys across the music-metadata ecosystem.
-
-## Dataset export
-
-```python
-import pydiscogs
-pydiscogs.export_jsonl("labels", "labels.jsonl", limit=10_000)
+```text
+1 Sample One
+2 Sample Two
 ```
 
-pydiscogs exposes four streaming dataset configs: `artists`, `labels`, `masters`, and `releases`. See [docs/dataset.md](docs/dataset.md).
+To read the first records of the latest real dump, use `stream` with a limit:
 
-## Optional supplement: the gated REST API
+```bash
+python -c 'import pydiscogs; [print(x.id, x.name) for x in pydiscogs.stream("labels", limit=3)]'
+```
 
-For per-record live lookups, Discogs also offers a REST API at `https://api.discogs.com`. This API requires a token and is rate limited. pydiscogs targets the no-key bulk dumps. The REST API is an optional supplement, documented in [docs/live-api.md](docs/live-api.md).
+```console
+1 Planet E
+2 Earthtones Recordings
+3 Seasons Recordings
+```
 
-## Related projects
+## Documentation
 
-- [LeMetadatarr/pymusicbrainz](https://github.com/LeMetadatarr/pymusicbrainz): a sibling streaming dump client for MusicBrainz, using the same memory-safe streaming and external-id pattern.
-- [LeMetadatarr/pyrateyourmusic](https://github.com/LeMetadatarr/pyrateyourmusic): a complementary RateYourMusic scraper for community ratings and descriptors.
-- [LeMetadatarr/unblock_requests](https://github.com/LeMetadatarr/unblock_requests): the HTTP session library pydiscogs uses to reach the Cloudflare-fronted dump index.
-
-## Docs
-
-See [docs/](docs/) and runnable [examples/](examples/).
-
-## Known limitations
-
-Streaming is verified against dump fixtures and has been smoke-tested over HTTP. The Discogs download front rate-limits aggressively (HTTP 429). A full live download may be interrupted. Install `unblock_requests[anon]` (proxy rotation) to retry after a 429. No clean full run has been recorded against the live dumps.
+| Page | What you get there |
+| :--- | :--- |
+| [Documentation index](docs/index.md) | The reading order |
+| [Read the dumps](docs/dumps.md) | List, stream, download and export the dumps |
+| [Call the API](docs/live-api.md) | Token, lookups, search, errors |
+| [Records and IDs](docs/models.md) | The fields of each record, and the external ID dict |
 
 ## License
 
-Apache-2.0. The Discogs data itself is CC0.
+The code is Apache-2.0.
