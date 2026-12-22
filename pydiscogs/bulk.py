@@ -16,8 +16,10 @@ here ever loads a whole file into memory:
 from __future__ import annotations
 
 import gzip
+import logging
 import os
 import re
+import time
 import uuid
 import xml.etree.ElementTree as ET
 import zlib
@@ -29,6 +31,8 @@ import requests
 
 from pydiscogs import transport
 from pydiscogs.entity import ENTITY_NAMES, get_spec
+
+LOG = logging.getLogger(__name__)
 
 # gzip member: zlib raw deflate with a 16-bit gzip header offset.
 _GZIP_WBITS = zlib.MAX_WBITS | 16
@@ -152,8 +156,38 @@ def _mark_complete(path: str) -> None:
         pass
 
 
-def part_name(path: str) -> str:
-    """A temporary name beside ``path`` that no other process uses."""
+#: A live writer writes all the time, so a ``.part`` file this many seconds old
+#: belongs to a process that was killed.
+STALE_PART_SECONDS = 3600
+
+
+def _remove_stale_parts(path: str) -> None:
+    """Remove the ``.part`` files of ``path`` that a killed process left."""
+    folder, name = os.path.split(path)
+    ours = re.compile(re.escape(name) + r"\.[0-9a-f]{32}\.part")
+    with os.scandir(folder or ".") as entries:
+        for entry in entries:
+            if not ours.fullmatch(entry.name):
+                continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+                if time.time() - info.st_mtime <= STALE_PART_SECONDS:
+                    continue
+                os.remove(entry.path)
+            except FileNotFoundError:  # another process removed or renamed it
+                continue
+            except OSError as exc:
+                LOG.warning("cannot remove the stale file %s: %s", entry.path, exc)
+                continue
+            LOG.info("removed the stale file %s (%d bytes)", entry.path, info.st_size)
+
+
+def new_part(path: str) -> str:
+    """A temporary name beside ``path`` that no other process uses.
+
+    The stale ones of the same ``path`` are removed first.
+    """
+    _remove_stale_parts(path)
     return f"{path}.{uuid.uuid4().hex}.part"
 
 
@@ -195,7 +229,7 @@ def download(name: str, force: bool = False, chunk_size: int = 1 << 20) -> str:
     dest = os.path.join(_cache_dir(), dump.filename)
     if os.path.exists(dest) and not force and _is_complete(dest):
         return dest
-    tmp = part_name(dest)
+    tmp = new_part(dest)
     resp = transport.open_stream(dump.key)
     try:
         with open(tmp, "wb") as fh:

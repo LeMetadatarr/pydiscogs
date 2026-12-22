@@ -2,9 +2,11 @@
 import gzip
 import json
 import multiprocessing
+import os
 import random
 import socketserver
 import threading
+import time
 from http.server import BaseHTTPRequestHandler
 
 import pytest
@@ -105,6 +107,47 @@ def test_cut_local_export_leaves_no_file(tmp_path):
     with pytest.raises(EOFError):
         dataset.export_jsonl("labels", str(tmp_path / "out.jsonl"), local=str(cut))
     assert [p.name for p in tmp_path.iterdir()] == ["cut.xml.gz"]
+
+
+def _leave_parts(target):
+    """Files beside ``target``, each with its age in seconds: the name -> stays."""
+    old, fresh = 2 * 3600, 60
+    stays = {}
+    for name, age, keep in [
+        (f"{target.name}.{'a' * 32}.part", old, False),
+        (f"{target.name}.{'b' * 32}.part", fresh, True),
+        (f"other-{target.name}.{'c' * 32}.part", old, True),
+        (f"{target.name}.mine.part", old, True),
+    ]:
+        file = target.with_name(name)
+        file.write_bytes(b"cut")
+        os.utime(file, (time.time() - age,) * 2)
+        stays[name] = keep
+    return stays
+
+
+def test_download_removes_the_part_of_a_killed_download(served, tmp_path, caplog):
+    served(DUMP)
+    cache = tmp_path / "cache"
+    cache.mkdir(exist_ok=True)
+    stays = _leave_parts(cache / KEY.rsplit("/", 1)[-1])
+    with caplog.at_level("INFO", logger="pydiscogs"):
+        pydiscogs.download(KEY)
+    left = {p.name for p in cache.iterdir()}
+    assert {name: name in left for name in stays} == stays
+    assert [r.getMessage().count("a" * 32) for r in caplog.records] == [1]
+
+
+def test_export_removes_the_part_of_a_killed_export(tmp_path, caplog):
+    dump = tmp_path / "whole.xml.gz"
+    dump.write_bytes(DUMP)
+    out = tmp_path / "labels.jsonl"
+    stays = _leave_parts(out)
+    with caplog.at_level("INFO", logger="pydiscogs"):
+        assert dataset.export_jsonl("labels", str(out), local=str(dump), limit=3) == 3
+    left = {p.name for p in tmp_path.iterdir()}
+    assert {name: name in left for name in stays} == stays
+    assert [r.getMessage().count("a" * 32) for r in caplog.records] == [1]
 
 
 class _Answer:
