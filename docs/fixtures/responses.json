@@ -1,0 +1,116 @@
+[
+ {
+  "url": "https://api.discogs.com/releases/1",
+  "status": 200,
+  "body": {
+   "id": 1,
+   "master_id": 1660109,
+   "title": "Stockholm",
+   "status": "Accepted",
+   "country": "Sweden",
+   "released": "1999-03-00",
+   "year": 1999,
+   "artists": [
+    {
+     "name": "The Persuader",
+     "anv": "",
+     "join": "",
+     "role": "",
+     "tracks": "",
+     "id": 1
+    }
+   ],
+   "extraartists": [
+    {
+     "name": "George Cutmaster General",
+     "anv": "G Phrupmastergeneral",
+     "join": "",
+     "role": "Lacquer Cut By",
+     "tracks": "",
+     "id": 507025
+    },
+    {
+     "name": "Jesper Dahlbäck",
+     "anv": "",
+     "join": "",
+     "role": "Written-By [All Tracks By]",
+     "tracks": "",
+     "id": 239
+    }
+   ],
+   "labels": [
+    {
+     "name": "Svek",
+     "catno": "SK032",
+     "entity_type": "1",
+     "entity_type_name": "Label",
+     "id": 5
+    }
+   ],
+   "formats": [
+    {
+     "name": "Vinyl",
+     "qty": "2",
+     "descriptions": [
+      "12\"",
+      "33 ⅓ RPM"
+     ]
+    }
+   ],
+   "tracklist": [
+    {
+     "position": "A",
+     "type_": "track",
+     "title": "Östermalm",
+     "duration": "4:45"
+    },
+    {
+     "position": "B1",
+     "type_": "track",
+     "title": "Vasastaden",
+     "duration": "6:11"
+    },
+    {
+     "position": "B2",
+     "type_": "track",
+     "title": "Kungsholmen",
+     "duration": "2:49"
+    }
+   ],
+   "genres": [
+    "Electronic"
+   ],
+   "styles": [
+    "Deep House"
+   ],
+   "data_quality": "Correct"
+  }
+ },
+ {
+  "url": "https://api.discogs.com/database/search",
+  "query": {
+   "per_page": 1,
+   "page": 1,
+   "q": "Stockholm",
+   "type": "release"
+  },
+  "status": 200,
+  "body": {
+   "pagination": {
+    "page": 1,
+    "pages": 1,
+    "per_page": 1,
+    "items": 1
+   },
+   "results": [
+    {
+     "id": 1,
+     "type": "release",
+     "title": "The Persuader - Stockholm",
+     "year": "1999",
+     "country": "Sweden"
+    }
+   ]
+  }
+ }
+]

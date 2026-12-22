@@ -1,47 +1,66 @@
-# Models
+# Records and IDs
+<!-- agent-hint
+covers: the fields of each record type and the external ID dict
+source: pydiscogs/models.py, pydiscogs/ids.py
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: dumps.md
+-->
 
-All entities are dataclasses with an `as_dict` property (JSON-serializable) and a `from_element(elem)` classmethod that maps one parsed XML record onto the model.
+The dumps and the API give the same four dataclasses. Each has `as_dict`, a `dict` that you can write as JSON.
 
-## Artist
-
-From `artists.xml.gz`. Fields: `id`, `name`, `real_name`, `profile`, `data_quality`, `name_variations`, `aliases`, `members`, `groups`, `urls`.
-
-```python
-a = next(pydiscogs.stream("artists", limit=1))
-a.id, a.name, a.real_name, a.aliases
-```
-
-## Label
-
-From `labels.xml.gz`. Fields: `id`, `name`, `contact_info`, `profile`, `data_quality`, `parent_label`, `sublabels`, `urls`.
-
-## Master
-
-From `masters.xml.gz`. A master groups all variant releases of one recording. Fields: `id` (`discogs_master_id`), `main_release`, `title`, `year`, `data_quality`, `artists` (list of `ArtistCredit`), `genres`, `styles`.
-
-## Release
-
-From `releases.xml.gz`. Fields: `id` (`discogs_release_id`), `master_id`, `title`, `status`, `country`, `released`, `year`, `data_quality`, `artists`, `extra_artists`, `labels`, `catalog_numbers`, `genres`, `styles`, `formats` (list of `ReleaseFormat`), `tracklist` (list of `Track`).
+## Example
 
 ```python
-r = next(pydiscogs.stream("releases", limit=1))
-for t in r.tracklist:
-    print(t.position, t.title, t.duration)
+import pydiscogs
+
+release = pydiscogs.Release(id=1, master_id=5427, title="Stockholm", year=1999)
+for key, value in pydiscogs.release_to_extra(release).items():
+    print(key, value)
+
+print(pydiscogs.id_from_url("https://www.discogs.com/release/1-Stockholm"))
 ```
 
-## Sub-models
+```text
+discogs_release_id 1
+discogs_release_url https://www.discogs.com/release/1
+discogs_master_id 5427
+discogs_title Stockholm
+discogs_year 1999
+('release', 1)
+```
 
-- `ArtistCredit`: `id`, `name`, `role`, `join`, `anv` (name as credited).
-- `Track`: `position`, `title`, `duration`.
-- `ReleaseFormat`: `name`, `qty`, `text`, `descriptions`.
+## Records
 
-## Notes
+| Record | Fields |
+| :--- | :--- |
+| `Artist` | `id`, `name`, `real_name`, `profile`, `data_quality`, `name_variations`, `aliases`, `members`, `groups`, `urls` |
+| `Label` | `id`, `name`, `contact_info`, `profile`, `data_quality`, `parent_label`, `sublabels`, `urls` |
+| `Master` | `id`, `main_release`, `title`, `year`, `data_quality`, `artists`, `genres`, `styles` |
+| `Release` | `id`, `master_id`, `title`, `status`, `country`, `released`, `year`, `data_quality`, `artists`, `extra_artists`, `labels`, `catalog_numbers`, `genres`, `styles`, `formats`, `tracklist` |
 
-In the `masters` and `releases` dumps, the record `id` (and the release `status`) are XML attributes, not child elements. `from_element` handles both forms.
+A master groups the releases of one recording. An absent number is `None`, and an absent text is `""`.
 
-`year` is parsed from the Discogs date string. `0` or unknown maps to `None`.
+| Part | Fields |
+| :--- | :--- |
+| `ArtistCredit` (in `artists`, `extra_artists`) | `id`, `name`, `role`, `join`, `anv` (the name as credited) |
+| `Track` (in `tracklist`) | `position`, `title`, `duration` |
+| `ReleaseFormat` (in `formats`) | `name`, `qty`, `text`, `descriptions` |
 
-List fields (`genres`, `styles`, `labels`, `catalog_numbers`) are de-duplicated in order-preserving fashion.
+The lists `genres`, `styles`, `labels` and `catalog_numbers` hold each value one time, in the order of the source.
+
+## External ID dict
+
+`to_extra(record)` returns a flat `dict` of strings, to join records with other sources. `artist_to_extra`, `label_to_extra`, `master_to_extra` and `release_to_extra` do it for one type. A key is absent when the record has no value.
+
+| Record | Keys |
+| :--- | :--- |
+| `Artist` | `discogs_artist_id`, `discogs_artist_url`, `discogs_artist_name`, `discogs_artist_realname` |
+| `Label` | `discogs_label_id`, `discogs_label_url`, `discogs_label_name` |
+| `Master` | `discogs_master_id`, `discogs_master_url`, `discogs_release_id` (the main release), `discogs_title`, `discogs_year`, `discogs_artist`, `discogs_artist_id` |
+| `Release` | `discogs_release_id`, `discogs_release_url`, `discogs_master_id`, `discogs_title`, `discogs_year`, `discogs_label`, `discogs_artist`, `discogs_artist_id` |
+
+`id_from_url(url)` returns `(type, id)` for an artist, label, master or release URL of `discogs.com`, or `None`.
 
 ---
-[← Streaming](streaming.md) · [Home](README.md) · [Ids →](ids.md)
+[← Call the API](live-api.md) · [Home](index.md)
