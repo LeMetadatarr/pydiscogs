@@ -33,7 +33,7 @@ This client is not the `python3-discogs-client` package, and it does not have it
 **Website.** The [Terms of Service](https://support.discogs.com/hc/en-us/articles/360009334333-Terms-of-Service) say:
 
 - The licence to use the service does not include "any use of data mining, robots, scraping, harvesting, or similar data gathering and extraction tools".
-- "The Service, including the content therein, may not be reproduced, duplicated, copied, sold, resold, visited, or otherwise exploited for any commercial purpose without Our express written consent."
+- You may not reproduce, copy, sell or otherwise use the service or its content for a commercial purpose without the written consent of Discogs.
 - "We strictly prohibit (1) the development of any software program, including, but not limited to, training a machine learning or artificial intelligence (AI) system using the Service content and (2) providing archived or cached data sets containing any Service content to another person or entity."
 
 The same page says that the dumps have the licence that the data page states.
