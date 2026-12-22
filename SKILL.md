@@ -24,8 +24,8 @@ pip install pydiscogs
 
 Single-page search against the live Discogs API (`GET /database/search`).
 Returns `{"results": [...], "pagination": {...}}`.
-Works unauthenticated; supply `DISCOGS_TOKEN` env var or `token=` kwarg for higher
-rate limits (60 req/min vs 25).
+Needs a token: set the `DISCOGS_TOKEN` env var or pass `token=`. Without one it raises
+`DiscogsAuthError`.
 
 ```python
 import pydiscogs
@@ -53,7 +53,7 @@ for r in pydiscogs.search_iter(artist="Coltrane", type="release", limit=10):
 
 ### `get_release(release_id, *, token) -> Release`
 
-Fetch a single release by its Discogs numeric ID. Works unauthenticated.
+Fetch a single release by its Discogs numeric ID. Needs a token.
 
 ```python
 rel = pydiscogs.get_release(1)          # Stockholm — The Persuader
@@ -137,9 +137,9 @@ for release in pydiscogs.stream_local(path):
 
 ## Access notes
 
-The live API (`get_*`, `search`, `search_iter`) works without any credentials at
-25 requests/minute. A user can raise that limit to 60 req/min by exporting their
-own Discogs personal access token:
+The live API (`get_*`, `search`, `search_iter`) needs a Discogs personal access token.
+Without one Discogs answers 401 and the functions raise `DiscogsAuthError`. With one
+it allows 60 requests per minute:
 
 ```bash
 export DISCOGS_TOKEN=your_token_here
