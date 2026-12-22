@@ -19,6 +19,8 @@ This client is not the `python3-discogs-client` package, and it does not have it
 
 **Dumps.** The [data page](https://data.discogs.com/) says: "This data is made available under the CC0 No Rights Reserved license".
 
+The text of the next two documents was read from copies in the Wayback Machine (API Terms of Use: copy of 4 December 2026; Terms of Service: copy of 2 December 2026), because the site refused a direct request. Read the current text on the site.
+
 **API.** The [API Terms of Use](https://support.discogs.com/hc/en-us/articles/360009334593-API-Terms-of-Use) say:
 
 - Some API data is CC0, and some is "Restricted Data": user data, marketplace data and images. You may not "Transfer Restricted Data to any third party" or "Use Restricted Data for any commercial purposes".
