@@ -53,7 +53,7 @@ def export_jsonl(
     source = bulk.stream(config, limit=limit, local=local)
     # A pipe or a device is written directly; a file appears only when complete.
     direct = os.path.exists(path) and not os.path.isfile(path)
-    target = path if direct else f"{path}.part"
+    target = path if direct else bulk.part_name(path)
     try:
         with open(target, "w", encoding="utf-8") as fh:
             for record in source:

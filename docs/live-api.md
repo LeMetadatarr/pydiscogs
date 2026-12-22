@@ -11,7 +11,7 @@ The live path is implemented in `pydiscogs.live`.
 
 ## Token setup
 
-Discogs accepts unauthenticated requests but applies a stricter rate limit (25 req/min vs 60 req/min with a token). Get a personal access token from [discogs.com/settings/developers](https://www.discogs.com/settings/developers) and export it:
+Discogs answers 401 to a request without a token, and the functions raise `DiscogsAuthError`. Get a personal access token from [discogs.com/settings/developers](https://www.discogs.com/settings/developers) and export it:
 
 ```bash
 export DISCOGS_TOKEN=your_token_here
@@ -69,15 +69,14 @@ for result in search_iter("Svek", type="release", limit=100):
 
 ## Rate limiting
 
-- Without a token: 25 req/min.
-- With a token: 60 req/min.
+- Discogs allows 60 req/min with a token.
 - The client enforces a roughly 1.1 s inter-request delay by default (about 54 req/min).
 - On HTTP 429, one automatic retry after 5 s.
 - Set `PYDISCOGS_ANON=1` to route through rotating proxies (requires `anon_requests`) for sustained high-volume use.
 
 ## Verified live
 
-Development called the following endpoints directly (no token needed for individual-entity GETs):
+The following endpoints were called directly. Each one needs a token:
 
 - `GET /artists/1` returns The Persuader.
 - `GET /releases/1` returns Stockholm (Svek SK032, 1999).

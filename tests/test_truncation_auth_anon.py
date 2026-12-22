@@ -1,10 +1,10 @@
 """Cut dumps, a refused API call and PYDISCOGS_ANON. All data is invented."""
 import gzip
 import json
+import multiprocessing
 import random
 import socketserver
 import threading
-import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler
 
 import pytest
@@ -70,7 +70,7 @@ def test_limit_reached_before_the_cut_does_not_raise(served):
 
 def test_whole_gzip_of_cut_xml_raises(served):
     served(gzip.compress(XML[:len(XML) // 2]))
-    with pytest.raises(ET.ParseError):
+    with pytest.raises(EOFError):
         list(pydiscogs.stream(KEY))
 
 
@@ -377,3 +377,117 @@ def test_dump_is_streamed_not_loaded(monkeypatch, guard):
         release.set()
         server.shutdown()
         server.server_close()
+
+
+def test_whole_cached_dump_in_a_read_only_cache_is_used(cached):
+    path, fetches = cached
+    path.write_bytes(DUMP)
+    path.parent.chmod(0o500)
+    try:
+        assert [pydiscogs.download(KEY) for _ in range(2)] == [str(path)] * 2
+    finally:
+        path.parent.chmod(0o700)
+    assert fetches.count == 0
+
+
+class _Meeting(_Body):
+    """Two downloads wait for each other in the middle of the body."""
+
+    def __init__(self, data, barrier):
+        super().__init__(data)
+        self.barrier = barrier
+
+    def iter_content(self, size):
+        for i, chunk in enumerate(super().iter_content(size)):
+            if i == 3:
+                self.barrier.wait(20)
+            yield chunk
+
+
+def _download_whole(barrier, results):
+    transport.open_stream = lambda key: _Meeting(DUMP, barrier)
+    try:
+        with open(pydiscogs.download(KEY, force=True), "rb") as fh:
+            results.put("whole" if fh.read() == DUMP else "cut")
+    except Exception as exc:
+        results.put(repr(exc))
+
+
+def test_two_processes_download_the_same_dump(monkeypatch, tmp_path):
+    monkeypatch.setenv("PYDISCOGS_CACHE", str(tmp_path))
+    fork = multiprocessing.get_context("fork")
+    barrier, results = fork.Barrier(2), fork.Queue()
+    workers = [fork.Process(target=_download_whole, args=(barrier, results), daemon=True) for _ in range(2)]
+    for worker in workers:
+        worker.start()
+    assert [results.get(timeout=30) for _ in workers] == ["whole", "whole"]
+    for worker in workers:
+        worker.join()
+    name = KEY.rsplit("/", 1)[-1]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [name, name + ".ok"]
+
+
+MEMBER_CUT = XML.index(b"<label><id>1000<")
+
+
+def test_dump_cut_between_two_gzip_members(served, tmp_path):
+    served(gzip.compress(XML[:MEMBER_CUT]))
+    with pytest.raises(EOFError):
+        pydiscogs.download(KEY)
+    assert list((tmp_path / "cache").iterdir()) == []
+    with pytest.raises(EOFError):
+        list(pydiscogs.stream(KEY))
+
+
+def test_cached_dump_cut_between_two_gzip_members_is_fetched_again(cached):
+    path, fetches = cached
+    path.write_bytes(gzip.compress(XML[:MEMBER_CUT]))
+    pydiscogs.download(KEY)
+    assert (path.read_bytes(), fetches.count) == (DUMP, 1)
+
+
+def test_whole_dump_with_a_prolog_and_a_last_newline_downloads(served):
+    dump = gzip.compress(b'<?xml version="1.0"?>\n<!-- c -->\n' + XML[:MEMBER_CUT]) + gzip.compress(XML[MEMBER_CUT:] + b"\n")
+    served(dump)
+    with open(pydiscogs.download(KEY), "rb") as fh:
+        assert fh.read() == dump
+
+
+@pytest.fixture(params=["Content-Length", "chunked", "no size"])
+def cut_by_server(request, monkeypatch, tmp_path):
+    """A server that closes the connection after half of the dump."""
+    half = DUMP[:len(DUMP) // 2]
+
+    class Half(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self):
+            self.send_response(200)
+            if request.param == "Content-Length":
+                self.send_header("Content-Length", str(len(DUMP)))
+            elif request.param == "chunked":
+                self.send_header("Transfer-Encoding", "chunked")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(b"%x\r\n%s\r\n" % (len(half), half) if request.param == "chunked" else half)
+
+        def log_message(self, *args):
+            pass
+
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Half)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("PYDISCOGS_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(transport, "BASE_URL", "http://127.0.0.1:%d/" % server.server_address[1])
+    monkeypatch.setattr(transport, "_session", None)
+    monkeypatch.setattr(transport, "_force_requests", True)
+    yield tmp_path / "cache"
+    server.shutdown()
+    server.server_close()
+
+
+def test_each_cut_by_the_server_is_an_eof_error(cut_by_server):
+    with pytest.raises(EOFError):
+        list(pydiscogs.stream(KEY))
+    with pytest.raises(EOFError):
+        pydiscogs.download(KEY)
+    assert list(cut_by_server.iterdir()) == []

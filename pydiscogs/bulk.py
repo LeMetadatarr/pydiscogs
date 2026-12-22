@@ -18,11 +18,14 @@ from __future__ import annotations
 import gzip
 import os
 import re
+import uuid
 import xml.etree.ElementTree as ET
 import zlib
 from dataclasses import dataclass
 from html import unescape
 from typing import Dict, Iterator, List, Optional
+
+import requests
 
 from pydiscogs import transport
 from pydiscogs.entity import ENTITY_NAMES, get_spec
@@ -142,12 +145,20 @@ def _stamp(path: str) -> str:
 
 
 def _mark_complete(path: str) -> None:
-    with open(path + ".ok", "w", encoding="ascii") as fh:
-        fh.write(_stamp(path))
+    try:
+        with open(path + ".ok", "w", encoding="ascii") as fh:
+            fh.write(_stamp(path))
+    except OSError:  # a read-only cache: the next call checks the file again
+        pass
+
+
+def part_name(path: str) -> str:
+    """A temporary name beside ``path`` that no other process uses."""
+    return f"{path}.{uuid.uuid4().hex}.part"
 
 
 def _is_complete(path: str) -> bool:
-    """Whether the cached gzip file is whole. A passed check is remembered."""
+    """Whether the cached dump is whole. A passed check is remembered."""
     try:
         with open(path + ".ok", encoding="ascii") as fh:
             if fh.read() == _stamp(path):
@@ -156,8 +167,7 @@ def _is_complete(path: str) -> bool:
         pass
     try:
         with open(path, "rb") as fh:
-            for _ in _inflate(iter(lambda: fh.read(1 << 20), b"")):
-                pass
+            _check_whole(iter(lambda: fh.read(1 << 20), b""))
     except (EOFError, zlib.error):
         return False
     _mark_complete(path)
@@ -167,7 +177,7 @@ def _is_complete(path: str) -> bool:
 def download(name: str, force: bool = False, chunk_size: int = 1 << 20) -> str:
     """Download a whole dump to the cache dir and return the local path.
 
-    A cached file is used only if its gzip stream is complete; a cut file is
+    A cached file is used only if the dump in it is whole; a cut file is
     fetched again. The check reads the whole file once, and its result is kept
     in ``<file>.ok``. This pulls
     the entire multi-GB object — prefer :func:`stream` unless you genuinely need
@@ -185,17 +195,16 @@ def download(name: str, force: bool = False, chunk_size: int = 1 << 20) -> str:
     dest = os.path.join(_cache_dir(), dump.filename)
     if os.path.exists(dest) and not force and _is_complete(dest):
         return dest
-    tmp = dest + ".part"
+    tmp = part_name(dest)
     resp = transport.open_stream(dump.key)
     try:
         with open(tmp, "wb") as fh:
             def saved() -> Iterator[bytes]:
-                for chunk in resp.iter_content(chunk_size):
+                for chunk in _body(resp, chunk_size):
                     fh.write(chunk)
                     yield chunk
 
-            for _ in _inflate(saved()):
-                pass
+            _check_whole(saved())
         os.replace(tmp, dest)
         _mark_complete(dest)
     finally:
@@ -226,7 +235,10 @@ def _parse_xml_chunks(
             if data:
                 parser.feed(data)
                 yield from parser.read_events()
-        parser.close()  # raises ParseError if the document is not complete
+        try:
+            parser.close()
+        except ET.ParseError as exc:
+            raise EOFError("the dump ended before the end of its XML") from exc
         yield from parser.read_events()
 
     count = 0
@@ -253,6 +265,35 @@ def _parse_xml_chunks(
             root.clear()
         if limit is not None and count >= limit:
             return
+
+
+def _body(resp, chunk_size: int) -> Iterator[bytes]:
+    """Yield the body of ``resp``.
+
+    Raises:
+        EOFError: the connection ended before the body did.
+    """
+    try:
+        yield from resp.iter_content(chunk_size)
+    except (requests.exceptions.ChunkedEncodingError, requests.ConnectionError) as exc:
+        raise EOFError("the connection ended before the end of the dump") from exc
+
+
+def _check_whole(compressed_chunks: Iterator[bytes]) -> None:
+    """Read a gzip dump to its end.
+
+    Raises:
+        EOFError: the gzip stream is cut, or the root element is not closed. A
+            cut between two gzip members shows only in the root element.
+    """
+    head = tail = b""
+    for data in _inflate(compressed_chunks):
+        if len(head) < 1024:
+            head += data[:1024]
+        tail = (tail + data[-256:])[-256:]
+    root = re.search(rb"<([A-Za-z_][\w.-]*)", head)
+    if root is None or not tail.rstrip().endswith(b"</" + root.group(1) + b">"):
+        raise EOFError("the dump ended before the end of its XML")
 
 
 def _inflate(compressed_chunks: Iterator[bytes]) -> Iterator[bytes]:
@@ -308,7 +349,7 @@ def stream(name: str, limit: Optional[int] = None, local: Optional[str] = None):
     resp = transport.open_stream(dump.key)
     try:
         yield from _parse_xml_chunks(
-            _inflate(resp.iter_content(1 << 16)), spec.record_tag, spec.model, limit
+            _inflate(_body(resp, 1 << 16)), spec.record_tag, spec.model, limit
         )
     finally:
         resp.close()
