@@ -20,6 +20,9 @@ When the API returns HTTP 429 the client waits ``_RETRY_DELAY`` seconds and
 retries once.  With ``PYDISCOGS_ANON=1`` each request goes through another
 proxy (needs the ``anon`` extra).
 
+A reply without the fields that Discogs always sends raises
+:class:`~pydiscogs.errors.UnreadableReply`.
+
 User-Agent
 ----------
 Discogs requires a meaningful User-Agent string.  This module sends::
@@ -31,10 +34,12 @@ from __future__ import annotations
 import os
 import time
 from typing import Any, Dict, Iterator, List, Optional
+from urllib.parse import urlencode
 
 import requests
 
 from pydiscogs import transport
+from pydiscogs.errors import UnreadableReply
 from pydiscogs.models import Artist, ArtistCredit, Label, Master, Release, ReleaseFormat, Track
 from pydiscogs._clean import clean_str, dedupe, parse_year, to_int
 from pydiscogs.version import __version__
@@ -80,8 +85,12 @@ def _session_get() -> Any:
 
 
 def _api_get(path: str, params: Optional[Dict[str, Any]] = None,
-             token: Optional[str] = None) -> Dict[str, Any]:
-    """GET ``API_BASE + path``, inject auth, handle 429 with one retry."""
+             token: Optional[str] = None,
+             fields: Optional[Dict[str, type]] = None) -> Dict[str, Any]:
+    """GET ``API_BASE + path``, inject auth, handle 429 with one retry.
+
+    The reply must hold each of *fields* with its type, by default an ``id``.
+    """
     tok = token or os.environ.get("DISCOGS_TOKEN")
 
     hdrs: Dict[str, str] = {}
@@ -105,7 +114,13 @@ def _api_get(path: str, params: Optional[Dict[str, Any]] = None,
             "personal access token at https://www.discogs.com/settings/developers",
             response=resp)
     resp.raise_for_status()
-    return resp.json()
+    data = resp.json()
+    fields = fields or {"id": int}
+    if not (isinstance(data, dict)
+            and all(isinstance(data.get(k), t) for k, t in fields.items())):
+        address = f"{url}?{urlencode(params)}" if params else url
+        raise UnreadableReply(f"the reply of {address} has no {', '.join(fields)}")
+    return data
 
 
 # ---------------------------------------------------------------------------
@@ -400,7 +415,8 @@ def search(
     if format:
         params["format"] = format
 
-    return _api_get("/database/search", params=params, token=token)
+    return _api_get("/database/search", params=params, token=token,
+                    fields={"pagination": dict, "results": list})
 
 
 def search_iter(
@@ -448,7 +464,7 @@ def search_iter(
             page=page,
             token=token,
         )
-        results = resp.get("results") or []
+        results = resp["results"]
         if not results:
             break
         for r in results:
@@ -456,7 +472,6 @@ def search_iter(
             yielded += 1
             if limit is not None and yielded >= limit:
                 return
-        pagination = resp.get("pagination") or {}
-        if page >= pagination.get("pages", 1):
+        if page >= resp["pagination"].get("pages", 1):
             break
         page += 1
