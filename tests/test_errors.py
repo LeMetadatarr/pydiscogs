@@ -211,9 +211,41 @@ def _gz(tmp_path, xml):
     return str(path)
 
 
+KINDS = [
+    (errors.Unavailable, requests.ConnectionError), (errors.Unavailable, requests.Timeout),
+    (errors.Unavailable, requests.HTTPError), (errors.Unavailable, requests.exceptions.ProxyError),
+    (errors.Unavailable, requests.exceptions.ChunkedEncodingError),
+    (errors.Unavailable, requests.exceptions.InvalidHeader), (errors.Unavailable, RuntimeError),
+    (errors.Unavailable, EOFError), (errors.UnreadableReply, zlib.error),
+    (errors.UnreadableReply, gzip.BadGzipFile), (errors.UnreadableReply, ET.ParseError),
+    (errors.UnreadableReply, requests.exceptions.ContentDecodingError), (errors.UnreadableReply, OverflowError),
+    (errors.UnreadableReply, RecursionError), (errors.UnreadableReply, requests.JSONDecodeError),
+]
+
+
+@pytest.mark.parametrize("make", [
+    *(pytest.param(errors.also(kind, old), id=f"{kind.__name__}-{old.__name__}") for kind, old in KINDS),
+    errors.NotFound, errors.Unavailable, errors.AccessDenied, errors.DiscogsAuthError, errors.UnreadableReply,
+])
+def test_every_error_keeps_its_text_through_copy_and_pickle(make):
+    args = ("the message", "doc", 0) if issubclass(make, requests.JSONDecodeError) else ("the message",)
+    error = make(*args)
+    assert "the message" in str(error) and error.args
+    for other in (pickle.loads(pickle.dumps(error)), copy.copy(error), copy.deepcopy(error)):
+        assert (type(other), str(other), other.args) == (make, str(error), error.args)
+
+
+class AnySession:
+    """A transport that quotes the headers in its own error, as ``curl_cffi`` does."""
+
+    def get(self, url, **kwargs):
+        raise ValueError(f"bad header: {kwargs['headers']}")
+
+
+@pytest.mark.parametrize("session", [requests.Session, AnySession])
 @pytest.mark.parametrize("token", ["s3cretvalue\n", " s3cret\nvalue", "s3cret'value\n"])
-def test_a_token_that_no_header_can_hold_is_masked(monkeypatch, waits, token):
-    monkeypatch.setattr(live, "_session", requests.Session())
+def test_a_token_that_no_header_can_hold_is_masked(monkeypatch, waits, token, session):
+    monkeypatch.setattr(live, "_session", session())
     with pytest.raises(errors.Unavailable) as err:
         pydiscogs.get_release(1, token=token)
     assert isinstance(err.value, requests.exceptions.InvalidHeader)
@@ -251,3 +283,8 @@ def test_a_body_that_cannot_be_decoded_is_unreadable(site, monkeypatch, tmp_path
         list(pydiscogs.stream(KEY)) if call == "stream" else pydiscogs.download(KEY)
     assert isinstance(err.value, requests.exceptions.ContentDecodingError)
     assert not list(tmp_path.iterdir())
+
+
+def test_a_reply_nested_too_deeply_is_still_a_recursion_error(site):
+    site(reply(body=b"[" * 100000 + b"]" * 100000))
+    assert isinstance(raised("get"), RecursionError)
