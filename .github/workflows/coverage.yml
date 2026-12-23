@@ -13,5 +13,5 @@ jobs:
       coverage_source: 'pydiscogs'
       test_path: 'tests/'
       pytest_args: "-m 'not live'"
-      install_extras: ''
+      install_extras: 'test'
       min_coverage: 0
