@@ -1,79 +1,77 @@
 # pydiscogs
+<!-- agent-hint
+covers: what pydiscogs is, how to install it and one first run
+source: pydiscogs/__init__.py, pydiscogs/bulk.py, pydiscogs/live.py, pyproject.toml
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: docs/index.md
+-->
 
-Streaming Python client for the **Discogs monthly data dumps** — the official,
-key-free, CC0 bulk export of the Discogs music database (Artists, Labels,
-Masters, Releases).
+pydiscogs is a Python client for [Discogs](https://www.discogs.com). It reads the monthly [data dumps](https://data.discogs.com/) of artists, labels, masters and releases, one record at a time. It also calls the [Discogs API](https://www.discogs.com/developers/) for single records and search.
 
-The dumps are gzip-compressed XML, multiple gigabytes each (the Releases dump is
-~10 GB). pydiscogs **stream-parses** them: it inflates and parses the XML
-incrementally over HTTP and clears each record as soon as it is yielded, so
-memory stays flat and a smoke run reads only the first few KB off the socket —
-never the whole file.
+The dumps need no key. The API needs a personal access token.
+
+pydiscogs has no call to write to Discogs, and none for the marketplace, collections or images. It keeps no search index: to find a record in a dump, you read the dump.
+
+This client is not the `python3-discogs-client` package, and it does not have its interface. It is not affiliated with Discogs.
+
+You are responsible for the [terms of Discogs](https://support.discogs.com/hc/en-us/articles/360009334333-Terms-of-Service). The data dumps are CC0.
 
 ## Install
 
+You need Python 3.11 or later. pydiscogs is not on PyPI, so install from a clone.
+
 ```bash
-pip install -e .
-pip install -e ".[lxml]"      # optional faster XML
-pip install -e ".[dataset]"   # optional HuggingFace datasets
-pip install -e ".[test]"      # pytest
+git clone https://github.com/LeMetadatarr/pydiscogs
+cd pydiscogs
+uv venv
+source .venv/bin/activate
+uv pip install --prerelease=allow .
 ```
 
-Requires Python >= 3.8. HTTP goes through `unblock_requests.CloudflareSession`
-(the dump index is Cloudflare-fronted).
+## Quickstart
 
-## Quick start
+This example makes a sample dump file with two labels, then reads it. It needs no network.
 
 ```python
+import gzip
+
 import pydiscogs
 
-# what dumps are available this year?
-for d in pydiscogs.list_dumps():
-    print(d.date, d.entity, d.filename)
+xml = "<labels><label><id>1</id><name>Sample One</name></label><label><id>2</id><name>Sample Two</name></label></labels>"
+with gzip.open("labels.xml.gz", "wt", encoding="utf-8") as file:
+    file.write(xml)
 
-# stream the first 100 labels — no full download
-for label in pydiscogs.stream("labels", limit=100):
+for label in pydiscogs.stream_local("labels.xml.gz", "labels"):
     print(label.id, label.name)
-
-# canonical join-id anchor for metadatarr ExternalIds.extra
-release = next(pydiscogs.stream("releases", limit=1))
-print(pydiscogs.release_to_extra(release))
-# {'discogs_release_id': '...', 'discogs_master_id': '...', ...}
 ```
 
-## Entities & canonical ids
-
-| dump        | model     | canonical id          |
-| ----------- | --------- | --------------------- |
-| `artists`   | `Artist`  | `discogs_artist_id`   |
-| `labels`    | `Label`   | `discogs_label_id`    |
-| `masters`   | `Master`  | `discogs_master_id`   |
-| `releases`  | `Release` | `discogs_release_id`  |
-
-`discogs_artist_id` / `discogs_release_id` / `discogs_master_id` are the de-facto
-join keys across the music-metadata ecosystem.
-
-## Dataset export
-
-```python
-import pydiscogs
-pydiscogs.export_jsonl("labels", "labels.jsonl", limit=10_000)
+```text
+1 Sample One
+2 Sample Two
 ```
 
-Four streaming dataset configs (`artists`, `labels`, `masters`, `releases`) — see
-[docs/dataset.md](docs/dataset.md).
+To read the first records of the latest real dump, use `stream` with a limit:
 
-## Optional supplement: the gated REST API
+```bash
+python -c 'import pydiscogs; [print(x.id, x.name) for x in pydiscogs.stream("labels", limit=3)]'
+```
 
-For per-record live lookups Discogs also offers a REST API at
-`https://api.discogs.com` — but that one **requires a token** and is rate
-limited. pydiscogs targets the no-key bulk dumps; the REST API is noted only as
-an optional supplement.
+```console
+1 Planet E
+2 Earthtones Recordings
+3 Seasons Recordings
+```
 
-## Docs
+## Documentation
 
-See [docs/](docs/) and runnable [examples/](examples/).
+| Page | What you get there |
+| :--- | :--- |
+| [Documentation index](docs/index.md) | The reading order |
+| [Read the dumps](docs/dumps.md) | List, stream, download and export the dumps |
+| [Call the API](docs/live-api.md) | Token, lookups, search, errors |
+| [Records and IDs](docs/models.md) | The fields of each record, and the external ID dict |
 
 ## License
 
-Apache-2.0. The Discogs data itself is CC0.
+The code is Apache-2.0.

@@ -7,8 +7,8 @@ with ``?download=data/<YYYY>/<file>``.  No API key is required; the data is
 released under CC0.
 
 Because the index sits behind Cloudflare, this module routes traffic through
-``unblock_requests.CloudflareSession`` (the org HTTP transport) so the anti-bot
-challenge is handled transparently, with a plain ``requests`` fallback for
+``unblock_requests.CloudflareSession`` (the org standard HTTP transport) for
+consistent TLS/browser-header behaviour, with a plain ``requests`` fallback for
 offline / test environments.
 
 The dump objects are multi-GB gzip files.  This transport never buffers a whole
@@ -18,8 +18,13 @@ without pulling the entire file.
 """
 from __future__ import annotations
 
+import os
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
+
+import requests
+
+from pydiscogs.errors import refused, send
 
 # Cloudflare-fronted directory index + download front for the dumps bucket.
 BASE_URL = "https://data.discogs.com/"
@@ -38,6 +43,9 @@ _HEADERS = {
     ),
     "Accept": "*/*",
 }
+
+#: Proxies tried for one request with ``PYDISCOGS_ANON``.
+PROXY_TRIES = 10
 
 _session: Optional[Any] = None
 _last_request: float = 0.0
@@ -62,27 +70,77 @@ def use_requests(enabled: bool = True) -> None:
     reset_session()
 
 
-def _make_session() -> Any:
-    if not _force_requests:
+class _ProxiedSession:
+    """``RotatingProxySession`` with a limit: its own ``get`` retries for ever."""
+
+    def __init__(self, build: Callable[[], Any]) -> None:
+        from anon_requests import ProxyType, RotatingProxySession
+
+        try:
+            self.rotator = RotatingProxySession(
+                proxy_type=ProxyType.SOCKS5, validate=True, session_factory=build)
+        except Exception as exc:
+            raise requests.exceptions.ProxyError("no proxy worked: none found") from exc
+
+    def get(self, url: str, **kwargs: Any) -> Any:
+        kwargs.setdefault("timeout", 30)
+        error: Optional[Exception] = None
+        for _ in range(PROXY_TRIES):
+            try:
+                self.rotator.rotate()
+                return self.rotator.session.get(url, **kwargs)
+            except Exception as exc:  # any failure of one proxy
+                error = exc
+        raise requests.exceptions.ProxyError(
+            f"no proxy worked in {PROXY_TRIES} tries: {error!r}") from error
+
+
+def new_session(headers: Dict[str, str], plain: bool = False) -> Any:
+    """Build a session with ``headers``.
+
+    With ``PYDISCOGS_ANON`` set, each request goes through another proxy.
+
+    Args:
+        headers: Headers of every request.
+        plain: Use ``requests`` instead of ``CloudflareSession``.
+
+    Raises:
+        ImportError: ``PYDISCOGS_ANON`` is set and the ``anon`` extra is missing.
+        requests.exceptions.ProxyError: no proxy worked (also from ``get``).
+    """
+    factory = requests.Session
+    if not plain:
         try:
             from unblock_requests import CloudflareSession
-
-            session = CloudflareSession()
-            session.headers.update(_HEADERS)
-            return session
         except ImportError:
             pass
-    import requests
+        else:
+            class factory(CloudflareSession):
+                def request(self, method: str, url: str, **kwargs: Any) -> Any:
+                    # CloudflareSession reads the whole body before it returns;
+                    # a dump is gigabytes.
+                    if kwargs.get("stream"):
+                        return requests.Session.request(self, method, url, **kwargs)
+                    return super().request(method, url, **kwargs)
 
-    session = requests.Session()
-    session.headers.update(_HEADERS)
-    return session
+    def build() -> Any:
+        session = factory()
+        session.headers.update(headers)
+        return session
+
+    if not os.environ.get("PYDISCOGS_ANON"):
+        return build()
+    try:
+        return _ProxiedSession(build)
+    except ImportError as exc:
+        raise ImportError(
+            "PYDISCOGS_ANON needs the 'anon' extra: anon_requests>=1.0.0a5") from exc
 
 
 def get_session() -> Any:
     global _session
     if _session is None:
-        _session = _make_session()
+        _session = new_session(_HEADERS, plain=_force_requests)
     return _session
 
 
@@ -110,10 +168,11 @@ def get(path: str = "", params: Optional[Dict[str, Any]] = None, **kwargs) -> An
         **kwargs: Passed through to ``Session.get`` (``stream``, ``headers`` ...).
     """
     _throttle()
-    session = get_session()
     url = BASE_URL + path.lstrip("/")
-    resp = session.get(url, params=params, **kwargs)
-    resp.raise_for_status()
+    what = f"GET {url}"
+    resp = send(what, lambda: get_session().get(url, params=params, **kwargs))
+    if not resp.ok:
+        raise refused(what, resp, item=False)
     return resp
 
 
@@ -129,9 +188,9 @@ def open_stream(download_key: str, timeout: int = 120) -> Any:
         timeout: Connect/read timeout in seconds.
     """
     _throttle()
-    session = get_session()
-    resp = session.get(
-        BASE_URL, params={"download": download_key}, stream=True, timeout=timeout
-    )
-    resp.raise_for_status()
+    what = f"GET the dump {download_key}"
+    resp = send(what, lambda: get_session().get(
+        BASE_URL, params={"download": download_key}, stream=True, timeout=timeout), item=True)
+    if not resp.ok:
+        raise refused(what, resp, item=True)
     return resp

@@ -8,19 +8,27 @@ dynamic = ["version"]
 description = "Streaming client for the Discogs monthly data dumps (no API key)"
 license = { text = "Apache-2.0" }
 authors = [{ name = "JarbasAi", email = "jarbasai@mailfence.com" }]
-requires-python = ">=3.8"
+classifiers = [
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Sound/Audio",
+    "Topic :: Internet :: WWW/HTTP",
+    "Intended Audience :: Developers",
+]
+requires-python = ">=3.11"
 dependencies = [
     "requests",
-    "unblock_requests",
+    "unblock_requests>=0.4.6a1",
 ]
 
 [project.optional-dependencies]
 lxml = ["lxml"]
 dataset = ["datasets"]
-test = ["pytest"]
+anon = ["anon_requests>=1.0.0a5"]
+test = ["pytest", "anon_requests>=1.0.0a5", "harvestkit>=0.3.1a1"]
 
 [project.urls]
-Homepage = "https://github.com/TigreGotico/pydiscogs"
+Homepage = "https://github.com/LeMetadatarr/pydiscogs"
 
 [tool.setuptools.dynamic]
 version = { attr = "pydiscogs.version.__version__" }
@@ -29,6 +37,8 @@ version = { attr = "pydiscogs.version.__version__" }
 include = ["pydiscogs*"]
 
 [tool.pytest.ini_options]
+addopts = "-m 'not live'"
 markers = [
     "live: hits the live Discogs dump index/objects over the network",
+    "live: hits the live Discogs REST API (requires DISCOGS_TOKEN)",
 ]

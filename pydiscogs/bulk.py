@@ -16,16 +16,24 @@ here ever loads a whole file into memory:
 from __future__ import annotations
 
 import gzip
+import logging
 import os
 import re
+import time
+import uuid
 import xml.etree.ElementTree as ET
 import zlib
 from dataclasses import dataclass
 from html import unescape
 from typing import Dict, Iterator, List, Optional
 
+import requests
+
 from pydiscogs import transport
 from pydiscogs.entity import ENTITY_NAMES, get_spec
+from pydiscogs.errors import Unavailable, UnreadableReply, also
+
+LOG = logging.getLogger(__name__)
 
 # gzip member: zlib raw deflate with a 16-bit gzip header offset.
 _GZIP_WBITS = zlib.MAX_WBITS | 16
@@ -110,7 +118,7 @@ def _latest_year() -> int:
     resp = transport.get()
     years = [int(y) for y in re.findall(r"\?prefix=data%2F(\d{4})%2F", resp.text)]
     if not years:
-        raise RuntimeError("could not parse year list from Discogs index")
+        raise UnreadableReply("could not parse year list from Discogs index")
     return max(years)
 
 
@@ -119,7 +127,7 @@ def latest_dump(entity: str, year: Optional[int] = None) -> Dump:
     spec = get_spec(entity)
     dumps = list_dumps(year=year, entity=spec.name)
     if not dumps:
-        raise RuntimeError(f"no {spec.name} dump found")
+        raise UnreadableReply(f"no {spec.name} dump found")
     return dumps[-1]
 
 
@@ -136,10 +144,77 @@ def resolve(name_or_key: str) -> Dump:
     return latest_dump(name_or_key)
 
 
+def _stamp(path: str) -> str:
+    info = os.stat(path)
+    return f"{info.st_size} {info.st_mtime_ns}"
+
+
+def _mark_complete(path: str) -> None:
+    try:
+        with open(path + ".ok", "w", encoding="ascii") as fh:
+            fh.write(_stamp(path))
+    except OSError:  # a read-only cache: the next call checks the file again
+        pass
+
+
+#: A live writer writes all the time, so a ``.part`` file this many seconds old
+#: belongs to a process that was killed.
+STALE_PART_SECONDS = 3600
+
+
+def _remove_stale_parts(path: str) -> None:
+    """Remove the ``.part`` files of ``path`` that a killed process left."""
+    folder, name = os.path.split(path)
+    ours = re.compile(re.escape(name) + r"\.[0-9a-f]{32}\.part")
+    with os.scandir(folder or ".") as entries:
+        for entry in entries:
+            if not ours.fullmatch(entry.name):
+                continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+                if time.time() - info.st_mtime <= STALE_PART_SECONDS:
+                    continue
+                os.remove(entry.path)
+            except FileNotFoundError:  # another process removed or renamed it
+                continue
+            except OSError as exc:
+                LOG.warning("cannot remove the stale file %s: %s", entry.path, exc)
+                continue
+            LOG.info("removed the stale file %s (%d bytes)", entry.path, info.st_size)
+
+
+def new_part(path: str) -> str:
+    """A temporary name beside ``path`` that no other process uses.
+
+    The stale ones of the same ``path`` are removed first.
+    """
+    _remove_stale_parts(path)
+    return f"{path}.{uuid.uuid4().hex}.part"
+
+
+def _is_complete(path: str) -> bool:
+    """Whether the cached dump is whole. A passed check is remembered."""
+    try:
+        with open(path + ".ok", encoding="ascii") as fh:
+            if fh.read() == _stamp(path):
+                return True
+    except FileNotFoundError:
+        pass
+    try:
+        with open(path, "rb") as fh:
+            _check_whole(iter(lambda: fh.read(1 << 20), b""))
+    except (EOFError, zlib.error):
+        return False
+    _mark_complete(path)
+    return True
+
+
 def download(name: str, force: bool = False, chunk_size: int = 1 << 20) -> str:
     """Download a whole dump to the cache dir and return the local path.
 
-    Resumes / skips if the file already exists (unless ``force``). This pulls
+    A cached file is used only if the dump in it is whole; a cut file is
+    fetched again. The check reads the whole file once, and its result is kept
+    in ``<file>.ok``. This pulls
     the entire multi-GB object — prefer :func:`stream` unless you genuinely need
     the file on disk.
 
@@ -147,22 +222,39 @@ def download(name: str, force: bool = False, chunk_size: int = 1 << 20) -> str:
         name: Entity name or full object key (see :func:`resolve`).
         force: Re-download even if a cached copy exists.
         chunk_size: Streaming write chunk size in bytes.
+
+    Raises:
+        EOFError: the download ended early. No file is left.
     """
     dump = resolve(name)
     dest = os.path.join(_cache_dir(), dump.filename)
-    if os.path.exists(dest) and not force:
+    if os.path.exists(dest) and not force and _is_complete(dest):
         return dest
-    tmp = dest + ".part"
+    tmp = new_part(dest)
     resp = transport.open_stream(dump.key)
     try:
         with open(tmp, "wb") as fh:
-            for chunk in resp.iter_content(chunk_size):
-                if chunk:
+            def saved() -> Iterator[bytes]:
+                for chunk in _body(resp, chunk_size):
                     fh.write(chunk)
+                    yield chunk
+
+            _check_whole(saved())
+        os.replace(tmp, dest)
+        _mark_complete(dest)
     finally:
         resp.close()
-    os.replace(tmp, dest)
+        if os.path.exists(tmp):
+            os.remove(tmp)
     return dest
+
+
+def _cut(message: str) -> Exception:
+    return also(Unavailable, EOFError)(message)
+
+
+def _damaged(exc: Exception) -> Exception:
+    return also(UnreadableReply, type(exc))(f"the dump cannot be read: {exc}")
 
 
 def _parse_xml_chunks(
@@ -180,45 +272,107 @@ def _parse_xml_chunks(
     flat no matter how large the dump is.
     """
     parser = ET.XMLPullParser(events=("start", "end"))
+
+    def events():
+        for data in xml_chunks:
+            if data:
+                try:
+                    parser.feed(data)
+                    yield from parser.read_events()
+                except ET.ParseError as exc:
+                    error = _damaged(exc)
+                    error.code, error.position = exc.code, exc.position
+                    raise error from exc
+        try:
+            parser.close()
+        except ET.ParseError as exc:
+            raise _cut("the dump ended before the end of its XML") from exc
+        yield from parser.read_events()
+
     count = 0
     depth = 0
     root = None
-    for data in xml_chunks:
-        if not data:
+    for event, elem in events():
+        if event == "start":
+            if root is None:
+                root = elem  # the dump's <labels>/<releases>/... root
+            depth += 1
             continue
-        parser.feed(data)
-        for event, elem in parser.read_events():
-            if event == "start":
-                if root is None:
-                    root = elem  # the dump's <labels>/<releases>/... root
-                depth += 1
-                continue
-            # event == "end"
-            depth -= 1
-            # A record element sits at depth 1 (root is depth 0 after its end,
-            # so a top-level record's end event fires when depth drops to 1).
-            if elem.tag != record_tag or depth != 1:
-                continue
-            yield model.from_element(elem)
-            count += 1
-            elem.clear()
-            # Detach already-processed records from the root so the parser's
-            # retained tree does not grow across millions of records.
-            if root is not None:
-                root.clear()
-            if limit is not None and count >= limit:
-                return
+        # event == "end"
+        depth -= 1
+        # A record element sits at depth 1 (root is depth 0 after its end,
+        # so a top-level record's end event fires when depth drops to 1).
+        if elem.tag != record_tag or depth != 1:
+            continue
+        try:
+            record = model.from_element(elem)
+        except (ValueError, OverflowError) as exc:  # a number that Python cannot hold
+            raise _damaged(exc) from exc
+        yield record
+        count += 1
+        elem.clear()
+        # Detach already-processed records from the root so the parser's
+        # retained tree does not grow across millions of records.
+        if root is not None:
+            root.clear()
+        if limit is not None and count >= limit:
+            return
+
+
+def _body(resp, chunk_size: int) -> Iterator[bytes]:
+    """Yield the body of ``resp``.
+
+    Raises:
+        EOFError: the connection ended before the body did.
+    """
+    try:
+        yield from resp.iter_content(chunk_size)
+    except (requests.exceptions.ChunkedEncodingError, requests.ConnectionError) as exc:
+        raise _cut("the connection ended before the end of the dump") from exc
+    except requests.exceptions.ContentDecodingError as exc:
+        raise _damaged(exc) from exc
+
+
+def _check_whole(compressed_chunks: Iterator[bytes]) -> None:
+    """Read a gzip dump to its end.
+
+    Raises:
+        EOFError: the gzip stream is cut, or the root element is not closed. A
+            cut between two gzip members shows only in the root element.
+    """
+    head = tail = b""
+    for data in _inflate(compressed_chunks):
+        if len(head) < 1024:
+            head += data[:1024]
+        tail = (tail + data[-256:])[-256:]
+    root = re.search(rb"<([A-Za-z_][\w.-]*)", head)
+    if root is None or not tail.rstrip().endswith(b"</" + root.group(1) + b">"):
+        raise _cut("the dump ended before the end of its XML")
 
 
 def _inflate(compressed_chunks: Iterator[bytes]) -> Iterator[bytes]:
-    """Incrementally gunzip a stream of compressed chunks into XML bytes."""
+    """Incrementally gunzip a stream of compressed chunks into XML bytes.
+
+    Raises:
+        EOFError: the chunks end before the gzip stream does.
+    """
     decomp = zlib.decompressobj(_GZIP_WBITS)
     for compressed in compressed_chunks:
-        if not compressed:
-            continue
-        data = decomp.decompress(compressed)
-        if data:
-            yield data
+        while compressed:
+            if decomp.eof:  # zero padding, or a further gzip member
+                compressed = compressed.lstrip(b"\0")
+                if not compressed:
+                    break
+                decomp = zlib.decompressobj(_GZIP_WBITS)
+            try:
+                data = decomp.decompress(compressed)
+            except zlib.error as exc:
+                raise _damaged(exc) from exc
+            if data:
+                yield data
+            compressed = decomp.unused_data
+    if not decomp.eof:
+        raise _cut("the dump ended before the end of its gzip stream")
 
 
 def stream(name: str, limit: Optional[int] = None, local: Optional[str] = None):
@@ -237,6 +391,9 @@ def stream(name: str, limit: Optional[int] = None, local: Optional[str] = None):
 
     Yields:
         :class:`~pydiscogs.models.Artist` / ``Label`` / ``Master`` / ``Release``.
+
+    Raises:
+        EOFError: the dump ended early and ``limit`` was not reached.
     """
     if local:
         # Offline/cached path: the entity is taken from ``name`` (no network),
@@ -249,7 +406,7 @@ def stream(name: str, limit: Optional[int] = None, local: Optional[str] = None):
     resp = transport.open_stream(dump.key)
     try:
         yield from _parse_xml_chunks(
-            _inflate(resp.iter_content(1 << 16)), spec.record_tag, spec.model, limit
+            _inflate(_body(resp, 1 << 16)), spec.record_tag, spec.model, limit
         )
     finally:
         resp.close()
@@ -262,9 +419,17 @@ def stream_local(path: str, entity: str, limit: Optional[int] = None):
     not encode the entity.
     """
     spec = get_spec(entity)
+    def chunks(fh) -> Iterator[bytes]:
+        try:
+            yield from iter(lambda: fh.read(1 << 16), b"")
+        except EOFError as exc:
+            raise _cut(f"{path} ended before the end of its gzip stream") from exc
+        except (zlib.error, gzip.BadGzipFile) as exc:
+            raise _damaged(exc) from exc
+
     with gzip.open(path, "rb") as fh:
         yield from _parse_xml_chunks(
-            iter(lambda: fh.read(1 << 16), b""),
+            chunks(fh),
             spec.record_tag,
             spec.model,
             limit,

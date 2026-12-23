@@ -7,6 +7,13 @@ a whole file into memory.
 from __future__ import annotations
 
 from pydiscogs.version import __version__
+from pydiscogs.errors import (
+    AccessDenied,
+    DiscogsError,
+    NotFound,
+    Unavailable,
+    UnreadableReply,
+)
 from pydiscogs import transport, bulk, dataset, ids
 from pydiscogs.transport import set_delay, reset_session, use_requests, get_session
 from pydiscogs.models import (
@@ -43,8 +50,23 @@ from pydiscogs.ids import (
     master_to_extra,
     release_to_extra,
 )
+from pydiscogs import live
+from pydiscogs.live import (
+    get_artist,
+    get_release,
+    get_master,
+    get_label,
+    search,
+    search_iter,
+    DiscogsAuthError,
+)
 
 __all__ = [
+    "DiscogsError",
+    "UnreadableReply",
+    "NotFound",
+    "Unavailable",
+    "AccessDenied",
     "__version__",
     # transport
     "transport",
@@ -88,4 +110,13 @@ __all__ = [
     "label_to_extra",
     "master_to_extra",
     "release_to_extra",
+    # live API
+    "live",
+    "get_artist",
+    "get_release",
+    "get_master",
+    "get_label",
+    "search",
+    "search_iter",
+    "DiscogsAuthError",
 ]
