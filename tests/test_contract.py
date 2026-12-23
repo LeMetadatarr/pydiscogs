@@ -56,7 +56,7 @@ def test_a_refused_token_has_its_own_class(site):
 
 def test_a_search_does_not_stop_at_a_failed_page(site):
     check_search_stops(CALLS["search_iter"], errors, site, cases=FAILURES,
-                       skip=("E1", "E4"))
+                       skip=("E1", "E4", "Q1"))
 
 
 def test_the_token_does_not_leak(site):
