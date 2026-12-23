@@ -44,6 +44,25 @@ class UnreadableReply(DiscogsError, ValueError, RuntimeError):
     """The reply does not hold what Discogs always sends."""
 
 
+# The errors of a ``raise_for_status`` hook: ``except Unavailable`` caught such
+# an error before, so each is also an :class:`Unavailable`.
+class _HookNotFound(NotFound, Unavailable):
+    pass
+
+
+class _HookAccessDenied(AccessDenied, Unavailable):
+    pass
+
+
+class _HookAuthError(DiscogsAuthError, Unavailable):
+    pass
+
+
+_HOOK_KINDS = {NotFound: _HookNotFound, AccessDenied: _HookAccessDenied, DiscogsAuthError: _HookAuthError}
+for _public, _hook in _HOOK_KINDS.items():
+    _hook.__name__ = _public.__name__
+
+
 def _restore(kind: type, error: type, args: tuple) -> BaseException:
     """An unpickled or copied error of the class that :func:`also` makes."""
     cls = also(kind, error)
@@ -119,7 +138,7 @@ def _carried(what: str, exc: BaseException, *, item: bool, caller: bool) -> Disc
         kind = DiscogsAuthError
     else:
         kind = _kind_of(response, item=item)
-    cls = also(kind, type(exc))
+    cls = also(_HOOK_KINDS.get(kind, kind), type(exc))
     # no constructor runs: the one of the class of *exc* can need more than a message
     error = (OSError if issubclass(cls, OSError) else cls).__new__(cls)
     # the text of a header error quotes the header, token included
