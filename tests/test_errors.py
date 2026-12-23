@@ -354,7 +354,7 @@ def test_a_function_without_a_time_limit_still_works(monkeypatch):
 
     def search(query="", page=1, per_page=50, type=None, title=None, artist=None, label=None, genre=None,
                style=None, country=None, year=None, format=None, token=None):
-        return {"results": pages[page - 1]}
+        return {"results": pages[page - 1], "pagination": {"pages": 2}}
 
     def api_get(path, params=None, token=None, fields=None):
         raise LookupError(path)
