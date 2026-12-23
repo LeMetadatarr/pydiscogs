@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.3a2](https://github.com/LeMetadatarr/pydiscogs/tree/1.0.3a2) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/pydiscogs/compare/1.0.3a1...1.0.3a2)
+
+**Merged pull requests:**
+
+- test: check the client contract with the harvestkit test kit [\#29](https://github.com/LeMetadatarr/pydiscogs/pull/29) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.0.3a1](https://github.com/LeMetadatarr/pydiscogs/tree/1.0.3a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/pydiscogs/compare/1.0.2a1...1.0.3a1)
