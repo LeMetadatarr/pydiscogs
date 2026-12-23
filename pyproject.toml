@@ -25,7 +25,7 @@ dependencies = [
 lxml = ["lxml"]
 dataset = ["datasets"]
 anon = ["anon_requests>=1.0.0a5"]
-test = ["pytest", "anon_requests>=1.0.0a5"]
+test = ["pytest", "anon_requests>=1.0.0a5", "harvestkit>=0.3.1a1"]
 
 [project.urls]
 Homepage = "https://github.com/LeMetadatarr/pydiscogs"
