@@ -125,6 +125,8 @@ def _api_get(path: str, params: Optional[Dict[str, Any]] = None,
     except requests.JSONDecodeError as exc:
         raise also(UnreadableReply, requests.JSONDecodeError)(
             f"{what}: not JSON", exc.doc, exc.pos, response=resp) from exc
+    except (ValueError, RecursionError) as exc:  # a number or a depth over Python's limit
+        raise UnreadableReply(f"{what}: {exc}") from exc
     fields = fields or {"id": int}
     if not (isinstance(data, dict)
             and all(isinstance(data.get(k), t) for k, t in fields.items())):

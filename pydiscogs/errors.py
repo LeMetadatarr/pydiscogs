@@ -5,6 +5,7 @@ failure, so an ``except`` for that error still catches it.
 """
 from __future__ import annotations
 
+import re
 import time
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
@@ -45,10 +46,13 @@ class UnreadableReply(DiscogsError, ValueError, RuntimeError):
 
 
 def _restore(kind: type, error: type, args: tuple) -> BaseException:
-    """An unpickled error of the class that :func:`also` makes."""
+    """An unpickled or copied error of the class that :func:`also` makes."""
     cls = also(kind, error)
-    exc = cls.__new__(cls)
-    exc.args = args
+    exc = error.__new__(cls, *args)
+    # the parser error's own constructor sets what str() reads; a JSON error
+    # needs the document for it and has its text in args
+    if issubclass(kind, UnreadableReply) and not issubclass(error, ValueError):
+        error.__init__(exc, *args)
     return exc
 
 
@@ -58,7 +62,10 @@ def also(kind: type, error: type) -> type:
     def reduce(self):
         return _restore, (kind, error, self.args), self.__dict__
 
-    return type(kind.__name__, (kind, error), {"__reduce__": reduce})
+    body = {"__reduce__": reduce}
+    if issubclass(kind, UnreadableReply):  # not ValueError's, which leaves str() empty
+        body["__init__"] = error.__init__
+    return type(kind.__name__, (kind, error), body)
 
 
 def retry_after_seconds(response: Any) -> Optional[float]:
@@ -77,6 +84,9 @@ def send(what: str, request: Callable[[], Any]) -> Any:
     """The reply of *request*, or :class:`Unavailable` when there is none."""
     try:
         return request()
+    except requests.exceptions.InvalidHeader as exc:  # its text quotes the header
+        exc.args = (re.sub(r"(Discogs token=).*", r"\1***", str(exc), flags=re.S),)
+        raise also(Unavailable, type(exc))(f"{what}: {exc}") from exc
     except requests.RequestException as exc:
         raise also(Unavailable, type(exc))(
             f"{what}: {exc}", request=exc.request, response=exc.response) from exc

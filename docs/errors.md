@@ -27,7 +27,9 @@ An `Unavailable` is also the error that describes the failure:
 | Bot challenge | `RuntimeError` |
 | Cut dump | `EOFError` |
 
-For an `UnreadableReply` the parser error is `requests.JSONDecodeError`, `zlib.error`, `gzip.BadGzipFile` or `xml.etree.ElementTree.ParseError`.
+With `curl_cffi` installed, a refused, reset or cut connection, a DNS failure or a redirect loop can raise the class of `curl_cffi`, which is not a `DiscogsError` and not a `requests` error.
+
+For an `UnreadableReply` the parser error is `requests.JSONDecodeError`, `zlib.error`, `gzip.BadGzipFile`, `xml.etree.ElementTree.ParseError` or `requests.exceptions.ContentDecodingError`. A number that Python cannot hold is an `OverflowError` in a dump and a `ValueError` in an API reply.
 
 ```python
 from pydiscogs import DiscogsError, NotFound, Unavailable, get_release

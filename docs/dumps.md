@@ -61,7 +61,7 @@ With `limit`, `stream` stops the read after that number of records. It has no wa
 
 ## Errors and limits
 
-[Errors](errors.md) lists the classes.
+[Errors](errors.md) lists the classes. With `curl_cffi` installed, a request of the dump index that gets no reply can raise the class of `curl_cffi`, which is not in this list.
 
 | Case | What you get |
 | :--- | :--- |

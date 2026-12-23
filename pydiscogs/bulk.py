@@ -304,7 +304,11 @@ def _parse_xml_chunks(
         # so a top-level record's end event fires when depth drops to 1).
         if elem.tag != record_tag or depth != 1:
             continue
-        yield model.from_element(elem)
+        try:
+            record = model.from_element(elem)
+        except (ValueError, OverflowError) as exc:  # a number that Python cannot hold
+            raise _damaged(exc) from exc
+        yield record
         count += 1
         elem.clear()
         # Detach already-processed records from the root so the parser's
@@ -325,6 +329,8 @@ def _body(resp, chunk_size: int) -> Iterator[bytes]:
         yield from resp.iter_content(chunk_size)
     except (requests.exceptions.ChunkedEncodingError, requests.ConnectionError) as exc:
         raise _cut("the connection ended before the end of the dump") from exc
+    except requests.exceptions.ContentDecodingError as exc:
+        raise _damaged(exc) from exc
 
 
 def _check_whole(compressed_chunks: Iterator[bytes]) -> None:
