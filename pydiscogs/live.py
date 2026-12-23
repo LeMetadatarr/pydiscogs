@@ -99,6 +99,9 @@ def _api_get(path: str, params: Optional[Dict[str, Any]] = None,
 
     url = API_BASE + path
     what = f"GET {url}"
+    # checked here: the error of a transport quotes the header, token included
+    if tok and ("\r" in tok or "\n" in tok):
+        raise also(Unavailable, requests.exceptions.InvalidHeader)(f"{what}: the token holds a line break; token=***")
 
     def request() -> Any:
         _throttle()
@@ -125,7 +128,9 @@ def _api_get(path: str, params: Optional[Dict[str, Any]] = None,
     except requests.JSONDecodeError as exc:
         raise also(UnreadableReply, requests.JSONDecodeError)(
             f"{what}: not JSON", exc.doc, exc.pos, response=resp) from exc
-    except (ValueError, RecursionError) as exc:  # a number or a depth over Python's limit
+    except RecursionError as exc:  # a depth over Python's limit
+        raise also(UnreadableReply, RecursionError)(f"{what}: {exc}") from exc
+    except ValueError as exc:  # a number over Python's limit
         raise UnreadableReply(f"{what}: {exc}") from exc
     fields = fields or {"id": int}
     if not (isinstance(data, dict)

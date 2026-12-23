@@ -5,7 +5,6 @@ failure, so an ``except`` for that error still catches it.
 """
 from __future__ import annotations
 
-import re
 import time
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
@@ -54,6 +53,7 @@ def _restore(kind: type, error: type, args: tuple) -> BaseException:
     # needs the document for it and has its text in args
     if issubclass(kind, UnreadableReply) and not issubclass(error, ValueError):
         error.__init__(exc, *args)
+    exc.args = args
     return exc
 
 
@@ -85,9 +85,6 @@ def send(what: str, request: Callable[[], Any]) -> Any:
     """The reply of *request*, or :class:`Unavailable` when there is none."""
     try:
         return request()
-    except requests.exceptions.InvalidHeader as exc:  # its text quotes the header
-        exc.args = (re.sub(r"(Discogs token=).*", r"\1***", str(exc), flags=re.S),)
-        raise also(Unavailable, type(exc))(f"{what}: {exc}") from exc
     except requests.RequestException as exc:
         raise also(Unavailable, type(exc))(
             f"{what}: {exc}", request=exc.request, response=exc.response) from exc
