@@ -286,5 +286,10 @@ def test_a_body_that_cannot_be_decoded_is_unreadable(site, monkeypatch, tmp_path
 
 
 def test_a_reply_nested_too_deeply_is_still_a_recursion_error(site):
-    site(reply(body=b"[" * 100000 + b"]" * 100000))
+    def too_deep():  # the depth that raises differs between Python versions
+        raise RecursionError("maximum recursion depth exceeded")
+
+    answer = reply()
+    answer.json = too_deep
+    site(answer)
     assert isinstance(raised("get"), RecursionError)
