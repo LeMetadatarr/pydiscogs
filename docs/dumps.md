@@ -61,18 +61,20 @@ With `limit`, `stream` stops the read after that number of records. It has no wa
 
 ## Errors and limits
 
+[Errors](errors.md) lists the classes.
+
 | Case | What you get |
 | :--- | :--- |
-| An HTTP error, such as 429 (too many requests) | `requests.HTTPError`. The dump transport does not retry |
-| A bot challenge page | `RuntimeError`. In place of a dump file, `zlib.error` |
+| An HTTP error, such as 429 (too many requests) | `Unavailable`, also a `requests.HTTPError`. A 404 for a dump file is `NotFound`. The dump transport does not retry |
+| A bot challenge page | `Unavailable`, also a `RuntimeError`. In place of a dump file, `UnreadableReply`, also a `zlib.error` |
 | An unknown entity name | `KeyError` from `stream`, `ValueError` from `export_jsonl` |
-| A connection that ends before the end of the file | `EOFError` from `stream` and `download`. `download` leaves no file |
-| A cut file on disk | `EOFError` from `stream_local` |
-| `PYDISCOGS_ANON` set and no proxy works | `requests.exceptions.ProxyError` |
+| A connection that ends before the end of the file | `Unavailable`, also an `EOFError`, from `stream` and `download`. `download` leaves no file |
+| A cut file on disk | `Unavailable`, also an `EOFError`, from `stream_local` |
+| `PYDISCOGS_ANON` set and no proxy works | `Unavailable`, also a `requests.exceptions.ProxyError` |
 | `PYDISCOGS_ANON` set without the extra `anon` | `ImportError` |
-| A year page with no dump link | `list_dumps` returns `[]`, and `latest_dump` raises `RuntimeError` |
+| A year page with no dump link | `list_dumps` returns `[]`, and `latest_dump` raises `UnreadableReply`, also a `RuntimeError` |
 
-`[]` from `list_dumps` means that the year page linked no dump of the asked `entity`. A wrong `entity` name gives `[]` too. When the index page shows no year, `list_dumps()` raises `RuntimeError`. A year page with a changed layout gives `[]`.
+`[]` from `list_dumps` means that the year page linked no dump of the asked `entity`. A wrong `entity` name gives `[]` too. When the index page shows no year, `list_dumps()` raises `UnreadableReply`. A year page with a changed layout gives `[]`.
 
 The tests read small sample files. They do not read a whole live dump.
 

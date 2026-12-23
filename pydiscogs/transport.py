@@ -24,6 +24,8 @@ from typing import Any, Callable, Dict, Optional
 
 import requests
 
+from pydiscogs.errors import refused, send
+
 # Cloudflare-fronted directory index + download front for the dumps bucket.
 BASE_URL = "https://data.discogs.com/"
 
@@ -166,10 +168,11 @@ def get(path: str = "", params: Optional[Dict[str, Any]] = None, **kwargs) -> An
         **kwargs: Passed through to ``Session.get`` (``stream``, ``headers`` ...).
     """
     _throttle()
-    session = get_session()
     url = BASE_URL + path.lstrip("/")
-    resp = session.get(url, params=params, **kwargs)
-    resp.raise_for_status()
+    what = f"GET {url}"
+    resp = send(what, lambda: get_session().get(url, params=params, **kwargs))
+    if not resp.ok:
+        raise refused(what, resp, item=False)
     return resp
 
 
@@ -185,9 +188,9 @@ def open_stream(download_key: str, timeout: int = 120) -> Any:
         timeout: Connect/read timeout in seconds.
     """
     _throttle()
-    session = get_session()
-    resp = session.get(
-        BASE_URL, params={"download": download_key}, stream=True, timeout=timeout
-    )
-    resp.raise_for_status()
+    what = f"GET the dump {download_key}"
+    resp = send(what, lambda: get_session().get(
+        BASE_URL, params={"download": download_key}, stream=True, timeout=timeout))
+    if not resp.ok:
+        raise refused(what, resp, item=True)
     return resp
