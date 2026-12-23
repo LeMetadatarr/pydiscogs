@@ -31,6 +31,7 @@ import requests
 
 from pydiscogs import transport
 from pydiscogs.entity import ENTITY_NAMES, get_spec
+from pydiscogs.errors import Unavailable, UnreadableReply, also
 
 LOG = logging.getLogger(__name__)
 
@@ -117,7 +118,7 @@ def _latest_year() -> int:
     resp = transport.get()
     years = [int(y) for y in re.findall(r"\?prefix=data%2F(\d{4})%2F", resp.text)]
     if not years:
-        raise RuntimeError("could not parse year list from Discogs index")
+        raise UnreadableReply("could not parse year list from Discogs index")
     return max(years)
 
 
@@ -126,7 +127,7 @@ def latest_dump(entity: str, year: Optional[int] = None) -> Dump:
     spec = get_spec(entity)
     dumps = list_dumps(year=year, entity=spec.name)
     if not dumps:
-        raise RuntimeError(f"no {spec.name} dump found")
+        raise UnreadableReply(f"no {spec.name} dump found")
     return dumps[-1]
 
 
@@ -248,6 +249,14 @@ def download(name: str, force: bool = False, chunk_size: int = 1 << 20) -> str:
     return dest
 
 
+def _cut(message: str) -> Exception:
+    return also(Unavailable, EOFError)(message)
+
+
+def _damaged(exc: Exception) -> Exception:
+    return also(UnreadableReply, type(exc))(f"the dump cannot be read: {exc}")
+
+
 def _parse_xml_chunks(
     xml_chunks: Iterator[bytes], record_tag: str, model, limit: Optional[int]
 ) -> Iterator[object]:
@@ -267,12 +276,17 @@ def _parse_xml_chunks(
     def events():
         for data in xml_chunks:
             if data:
-                parser.feed(data)
-                yield from parser.read_events()
+                try:
+                    parser.feed(data)
+                    yield from parser.read_events()
+                except ET.ParseError as exc:
+                    error = _damaged(exc)
+                    error.code, error.position = exc.code, exc.position
+                    raise error from exc
         try:
             parser.close()
         except ET.ParseError as exc:
-            raise EOFError("the dump ended before the end of its XML") from exc
+            raise _cut("the dump ended before the end of its XML") from exc
         yield from parser.read_events()
 
     count = 0
@@ -290,7 +304,11 @@ def _parse_xml_chunks(
         # so a top-level record's end event fires when depth drops to 1).
         if elem.tag != record_tag or depth != 1:
             continue
-        yield model.from_element(elem)
+        try:
+            record = model.from_element(elem)
+        except (ValueError, OverflowError) as exc:  # a number that Python cannot hold
+            raise _damaged(exc) from exc
+        yield record
         count += 1
         elem.clear()
         # Detach already-processed records from the root so the parser's
@@ -310,7 +328,9 @@ def _body(resp, chunk_size: int) -> Iterator[bytes]:
     try:
         yield from resp.iter_content(chunk_size)
     except (requests.exceptions.ChunkedEncodingError, requests.ConnectionError) as exc:
-        raise EOFError("the connection ended before the end of the dump") from exc
+        raise _cut("the connection ended before the end of the dump") from exc
+    except requests.exceptions.ContentDecodingError as exc:
+        raise _damaged(exc) from exc
 
 
 def _check_whole(compressed_chunks: Iterator[bytes]) -> None:
@@ -327,7 +347,7 @@ def _check_whole(compressed_chunks: Iterator[bytes]) -> None:
         tail = (tail + data[-256:])[-256:]
     root = re.search(rb"<([A-Za-z_][\w.-]*)", head)
     if root is None or not tail.rstrip().endswith(b"</" + root.group(1) + b">"):
-        raise EOFError("the dump ended before the end of its XML")
+        raise _cut("the dump ended before the end of its XML")
 
 
 def _inflate(compressed_chunks: Iterator[bytes]) -> Iterator[bytes]:
@@ -344,12 +364,15 @@ def _inflate(compressed_chunks: Iterator[bytes]) -> Iterator[bytes]:
                 if not compressed:
                     break
                 decomp = zlib.decompressobj(_GZIP_WBITS)
-            data = decomp.decompress(compressed)
+            try:
+                data = decomp.decompress(compressed)
+            except zlib.error as exc:
+                raise _damaged(exc) from exc
             if data:
                 yield data
             compressed = decomp.unused_data
     if not decomp.eof:
-        raise EOFError("the dump ended before the end of its gzip stream")
+        raise _cut("the dump ended before the end of its gzip stream")
 
 
 def stream(name: str, limit: Optional[int] = None, local: Optional[str] = None):
@@ -396,9 +419,17 @@ def stream_local(path: str, entity: str, limit: Optional[int] = None):
     not encode the entity.
     """
     spec = get_spec(entity)
+    def chunks(fh) -> Iterator[bytes]:
+        try:
+            yield from iter(lambda: fh.read(1 << 16), b"")
+        except EOFError as exc:
+            raise _cut(f"{path} ended before the end of its gzip stream") from exc
+        except (zlib.error, gzip.BadGzipFile) as exc:
+            raise _damaged(exc) from exc
+
     with gzip.open(path, "rb") as fh:
         yield from _parse_xml_chunks(
-            iter(lambda: fh.read(1 << 16), b""),
+            chunks(fh),
             spec.record_tag,
             spec.model,
             limit,

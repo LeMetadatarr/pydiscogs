@@ -17,4 +17,5 @@ To install it and run a first example, see the [quickstart](../README.md#quickst
 | :--- | :--- |
 | [Read the dumps](dumps.md) | List, stream, download and export the dumps |
 | [Call the API](live-api.md) | Token, lookups, search, errors |
+| [Errors](errors.md) | The error classes and which `except` catches each |
 | [Records and IDs](models.md) | The fields of each record, and the external ID dict |
