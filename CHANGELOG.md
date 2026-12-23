@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.4a1](https://github.com/LeMetadatarr/pydiscogs/tree/1.0.4a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/pydiscogs/compare/1.0.3a2...1.0.4a1)
+
+**Merged pull requests:**
+
+- fix: raise the floor of unblock\_requests to 0.4.6a1 [\#35](https://github.com/LeMetadatarr/pydiscogs/pull/35) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.0.3a2](https://github.com/LeMetadatarr/pydiscogs/tree/1.0.3a2) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/pydiscogs/compare/1.0.3a1...1.0.3a2)
