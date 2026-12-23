@@ -1,6 +1,8 @@
 """The contract classes, each also the error that a caller caught before."""
+import copy
 import gzip
 import pickle
+import traceback
 import xml.etree.ElementTree as ET
 import zlib
 
@@ -182,3 +184,70 @@ def test_the_caller_sets_the_time_limit(site, call):
         session = site(reply(body=body))
         call(token="x", **given)
         assert session.timeouts == [sent]
+
+
+@pytest.mark.parametrize("kind, old, text", [
+    ("ParseError", ET.ParseError, "mismatched tag: line 1"),
+    ("zlib.error", zlib.error, "incorrect header check"),
+    ("BadGzipFile", gzip.BadGzipFile, "Not a gzipped file")])
+def test_a_damaged_dump_error_keeps_its_text_through_copy_and_pickle(tmp_path, kind, old, text):
+    with pytest.raises(errors.UnreadableReply) as err:
+        if kind == "ParseError":
+            list(bulk.stream_local(_gz(tmp_path, b"<labels><label></x></labels>"), "labels"))
+        elif kind == "zlib.error":
+            list(bulk._inflate(iter([b"not gzip at all"])))
+        else:
+            (tmp_path / "bad.gz").write_bytes(b"not gzip at all")
+            list(bulk.stream_local(str(tmp_path / "bad.gz"), "labels"))
+    error = err.value
+    assert isinstance(error, old) and text in str(error)
+    for other in (pickle.loads(pickle.dumps(error)), copy.copy(error), copy.deepcopy(error)):
+        assert type(other) is type(error) and str(other) == str(error)
+
+
+def _gz(tmp_path, xml):
+    path = tmp_path / "dump.xml.gz"
+    path.write_bytes(gzip.compress(xml))
+    return str(path)
+
+
+@pytest.mark.parametrize("token", ["s3cretvalue\n", " s3cret\nvalue", "s3cret'value\n"])
+def test_a_token_that_no_header_can_hold_is_masked(monkeypatch, waits, token):
+    monkeypatch.setattr(live, "_session", requests.Session())
+    with pytest.raises(errors.Unavailable) as err:
+        pydiscogs.get_release(1, token=token)
+    assert isinstance(err.value, requests.exceptions.InvalidHeader)
+    shown = "".join(traceback.format_exception(type(err.value), err.value, err.value.__traceback__))
+    assert "s3cret" not in shown and "token=***" in shown
+
+
+@pytest.mark.parametrize("body", [b'{"id": ' + b"9" * 5000 + b"}", b"[" * 100000 + b"]" * 100000],
+                         ids=["digits", "nesting"])
+def test_a_reply_that_python_cannot_hold_is_unreadable(site, body):
+    site(reply(body=body))
+    error = raised("get")
+    assert isinstance(error, errors.UnreadableReply) and isinstance(error, ValueError)
+
+
+def test_a_number_of_a_dump_that_python_cannot_hold_is_unreadable(tmp_path):
+    xml = b"<labels><label><id>" + b"9" * 5000 + b"</id></label></labels>"
+    with pytest.raises(errors.UnreadableReply) as err:
+        list(bulk.stream_local(_gz(tmp_path, xml), "labels"))
+    assert isinstance(err.value, OverflowError)
+
+
+@pytest.mark.parametrize("call", ["stream", "download"])
+def test_a_body_that_cannot_be_decoded_is_unreadable(site, monkeypatch, tmp_path, call):
+    monkeypatch.setenv("PYDISCOGS_CACHE", str(tmp_path))
+
+    def body(*a, **kw):
+        yield gzip.compress(b"<labels>")[:12]
+        raise requests.exceptions.ContentDecodingError("bad encoding")
+
+    answer = reply()
+    answer.iter_content = body
+    site(answer)
+    with pytest.raises(errors.UnreadableReply) as err:
+        list(pydiscogs.stream(KEY)) if call == "stream" else pydiscogs.download(KEY)
+    assert isinstance(err.value, requests.exceptions.ContentDecodingError)
+    assert not list(tmp_path.iterdir())
