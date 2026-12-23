@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.0a1](https://github.com/LeMetadatarr/pydiscogs/tree/1.0.0a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/pydiscogs/compare/0.0.4a2...1.0.0a1)
+
+**Breaking changes:**
+
+- fix!: raise on a Discogs reply without its fields [\#23](https://github.com/LeMetadatarr/pydiscogs/pull/23) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.0.4a2](https://github.com/LeMetadatarr/pydiscogs/tree/0.0.4a2) (2026-12-22)
 
 [Full Changelog](https://github.com/LeMetadatarr/pydiscogs/compare/0.0.4a1...0.0.4a2)
