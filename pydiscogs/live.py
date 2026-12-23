@@ -112,7 +112,7 @@ def _api_get(path: str, params: Optional[Dict[str, Any]] = None,
     def request() -> Any:
         _throttle()
         return send(what, lambda: _session_get().get(
-            url, params=params or {}, headers=hdrs, timeout=timeout))
+            url, params=params or {}, headers=hdrs, timeout=timeout), item=fields is None)
 
     resp = request()
     if resp.status_code == 429:

@@ -190,7 +190,7 @@ def open_stream(download_key: str, timeout: int = 120) -> Any:
     _throttle()
     what = f"GET the dump {download_key}"
     resp = send(what, lambda: get_session().get(
-        BASE_URL, params={"download": download_key}, stream=True, timeout=timeout))
+        BASE_URL, params={"download": download_key}, stream=True, timeout=timeout), item=True)
     if not resp.ok:
         raise refused(what, resp, item=True)
     return resp

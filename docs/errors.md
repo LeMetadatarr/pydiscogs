@@ -29,7 +29,7 @@ An `Unavailable` is also the error that describes the failure:
 
 With `curl_cffi` installed, a refused, reset or cut connection, a DNS failure or a redirect loop raises an `Unavailable` that is also the class of `curl_cffi`, not a `requests` error.
 
-A malformed address or header is a fault of the caller, not an outage: the call raises the class of `requests` or of `curl_cffi`, which is also a `DiscogsError`. An error that a `raise_for_status` hook raises with its reply gives `status` and `retry_after`.
+A malformed address or header is a fault of the caller, not an outage: the call raises the class of `requests` or of `curl_cffi`, which is also a `DiscogsError`. An error that a `raise_for_status` hook raises with its reply has the class of the table above: `DiscogsAuthError` for 401, `AccessDenied` for 403, `NotFound` for the 404 of one item. An error with a 3xx reply, such as `TooManyRedirects`, keeps its status.
 
 For an `UnreadableReply` the parser error is `requests.JSONDecodeError`, `zlib.error`, `gzip.BadGzipFile`, `xml.etree.ElementTree.ParseError` or `requests.exceptions.ContentDecodingError`. A number that Python cannot hold is an `OverflowError` in a dump and a `ValueError` in an API reply. A reply that is nested too deeply is also a `RecursionError`.
 
