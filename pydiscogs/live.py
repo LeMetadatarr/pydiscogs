@@ -40,7 +40,7 @@ from urllib.parse import urlencode
 import requests
 
 from pydiscogs import transport
-from pydiscogs.errors import (DiscogsAuthError, Unavailable, UnreadableReply, also,
+from pydiscogs.errors import (DiscogsAuthError, DiscogsError, Unavailable, UnreadableReply, also,
                               refused, retry_after_seconds, send)
 from pydiscogs.models import Artist, ArtistCredit, Label, Master, Release, ReleaseFormat, Track
 from pydiscogs._clean import clean_str, dedupe, parse_year, to_int
@@ -83,6 +83,12 @@ def _session_get() -> Any:
     return _session
 
 
+def _limit(timeout: float) -> Dict[str, float]:
+    """The ``timeout`` argument for another function of the module, only when it
+    is not the default: a patch or a wrapper without that argument still works."""
+    return {} if timeout == 30 else {"timeout": timeout}
+
+
 def _api_get(path: str, params: Optional[Dict[str, Any]] = None,
              token: Optional[str] = None,
              fields: Optional[Dict[str, type]] = None,
@@ -101,12 +107,12 @@ def _api_get(path: str, params: Optional[Dict[str, Any]] = None,
     what = f"GET {url}"
     # checked here: the error of a transport quotes the header, token included
     if tok and ("\r" in tok or "\n" in tok):
-        raise also(Unavailable, requests.exceptions.InvalidHeader)(f"{what}: the token holds a line break; token=***")
+        raise also(DiscogsError, requests.exceptions.InvalidHeader)(f"{what}: the token holds a line break; token=***")
 
     def request() -> Any:
         _throttle()
         return send(what, lambda: _session_get().get(
-            url, params=params or {}, headers=hdrs, timeout=timeout))
+            url, params=params or {}, headers=hdrs, timeout=timeout), item=fields is None)
 
     resp = request()
     if resp.status_code == 429:
@@ -319,7 +325,7 @@ def get_artist(artist_id: int, *, token: Optional[str] = None,
         artist = get_artist(1)
         print(artist.name)  # "The Persuader"
     """
-    data = _api_get(f"/artists/{artist_id}", token=token, timeout=timeout)
+    data = _api_get(f"/artists/{artist_id}", token=token, **_limit(timeout))
     return _artist_from_api(data)
 
 
@@ -335,7 +341,7 @@ def get_release(release_id: int, *, token: Optional[str] = None,
     Returns:
         A :class:`~pydiscogs.models.Release` populated from the live API.
     """
-    data = _api_get(f"/releases/{release_id}", token=token, timeout=timeout)
+    data = _api_get(f"/releases/{release_id}", token=token, **_limit(timeout))
     return _release_from_api(data)
 
 
@@ -351,7 +357,7 @@ def get_master(master_id: int, *, token: Optional[str] = None,
     Returns:
         A :class:`~pydiscogs.models.Master` populated from the live API.
     """
-    data = _api_get(f"/masters/{master_id}", token=token, timeout=timeout)
+    data = _api_get(f"/masters/{master_id}", token=token, **_limit(timeout))
     return _master_from_api(data)
 
 
@@ -367,7 +373,7 @@ def get_label(label_id: int, *, token: Optional[str] = None,
     Returns:
         A :class:`~pydiscogs.models.Label` populated from the live API.
     """
-    data = _api_get(f"/labels/{label_id}", token=token, timeout=timeout)
+    data = _api_get(f"/labels/{label_id}", token=token, **_limit(timeout))
     return _label_from_api(data)
 
 
@@ -443,7 +449,7 @@ def search(
         params["format"] = format
 
     return _api_get("/database/search", params=params, token=token,
-                    fields={"pagination": dict, "results": list}, timeout=timeout)
+                    fields={"pagination": dict, "results": list}, **_limit(timeout))
 
 
 def search_iter(
@@ -491,7 +497,7 @@ def search_iter(
             per_page=per_page,
             page=page,
             token=token,
-            timeout=timeout,
+            **_limit(timeout),
         )
         results = resp["results"]
         if not results:

@@ -44,6 +44,25 @@ class UnreadableReply(DiscogsError, ValueError, RuntimeError):
     """The reply does not hold what Discogs always sends."""
 
 
+# The errors of a ``raise_for_status`` hook: ``except Unavailable`` caught such
+# an error before, so each is also an :class:`Unavailable`.
+class _HookNotFound(NotFound, Unavailable):
+    pass
+
+
+class _HookAccessDenied(AccessDenied, Unavailable):
+    pass
+
+
+class _HookAuthError(DiscogsAuthError, Unavailable):
+    pass
+
+
+_HOOK_KINDS = {NotFound: _HookNotFound, AccessDenied: _HookAccessDenied, DiscogsAuthError: _HookAuthError}
+for _public, _hook in _HOOK_KINDS.items():
+    _hook.__name__ = _public.__name__
+
+
 def _restore(kind: type, error: type, args: tuple) -> BaseException:
     """An unpickled or copied error of the class that :func:`also` makes."""
     cls = also(kind, error)
@@ -72,7 +91,7 @@ def also(kind: type, error: type) -> type:
 def retry_after_seconds(response: Any) -> Optional[float]:
     """The seconds that ``Retry-After`` asks for, given as a number or a date."""
     header = response.headers.get("Retry-After", "")
-    if header.isdigit():
+    if header.isdecimal():
         return float(header)
     try:
         when = parsedate_to_datetime(header)
@@ -81,15 +100,55 @@ def retry_after_seconds(response: Any) -> Optional[float]:
     return max(0.0, when.timestamp() - time.time())
 
 
-def send(what: str, request: Callable[[], Any]) -> Any:
-    """The reply of *request*, or :class:`Unavailable` when there is none."""
+#: names, in ``requests`` and in ``curl_cffi``, of a fault of the caller
+_CALLER_ERRORS = {"InvalidURL", "InvalidProxyURL", "InvalidSchema", "MissingSchema", "InvalidHeader", "URLRequired"}
+
+
+def _kind_of(response: Any, *, item: bool) -> type:
+    """The class that the status of a reply gives; ``item``: the address of one item."""
+    status = getattr(response, "status_code", None)
+    if status in (403, 404) and "html" not in response.headers.get("Content-Type", ""):
+        if status == 403:
+            return AccessDenied
+        if item:
+            return NotFound
+    return Unavailable
+
+
+def send(what: str, request: Callable[[], Any], *, item: bool = False) -> Any:
+    """The reply of *request*, or :class:`Unavailable` when there is none. A
+    malformed address or header raises a :class:`DiscogsError` that is not."""
     try:
         return request()
-    except requests.RequestException as exc:
-        raise also(Unavailable, type(exc))(
-            f"{what}: {exc}", request=exc.request, response=exc.response) from exc
-    except RuntimeError as exc:  # a bot challenge
-        raise also(Unavailable, type(exc))(f"{what}: {exc}") from exc
+    except Exception as exc:
+        names = {c.__name__ for c in type(exc).__mro__}
+        curl = any(c.__module__.startswith("curl_cffi") for c in type(exc).__mro__)
+        if not (curl or isinstance(exc, (requests.RequestException, RuntimeError))):
+            raise
+        raise _carried(what, exc, item=item, caller=bool(names & _CALLER_ERRORS)) from exc
+
+
+def _carried(what: str, exc: BaseException, *, item: bool, caller: bool) -> DiscogsError:
+    """*exc* as a class of this package, with its attributes. A reply that it
+    carries, from a hook of the session, gives the status."""
+    response = getattr(exc, "response", None)
+    if caller:
+        kind = DiscogsError
+    elif getattr(response, "status_code", None) == 401:
+        kind = DiscogsAuthError
+    else:
+        kind = _kind_of(response, item=item)
+    cls = also(_HOOK_KINDS.get(kind, kind), type(exc))
+    # no constructor runs: the one of the class of *exc* can need more than a message
+    error = (OSError if issubclass(cls, OSError) else cls).__new__(cls)
+    # the text of a header error quotes the header, token included
+    error.args = (f"{what}: {type(exc).__name__ if 'Header' in type(exc).__name__ else exc}",)
+    error.__dict__.update({**exc.__dict__, "response": response, "request": getattr(exc, "request", None)})
+    if not caller:
+        code = getattr(response, "status_code", None)
+        error.status = code if code and code >= 300 else None  # below 300 the transfer failed
+        error.retry_after = retry_after_seconds(response) if error.status in (429, 503) else None
+    return error
 
 
 def refused(what: str, response: Any, *, item: bool) -> DiscogsError:
@@ -99,11 +158,9 @@ def refused(what: str, response: Any, *, item: bool) -> DiscogsError:
     """
     status = response.status_code
     message = f"{what}: HTTP {status}"
-    block_page = "html" in response.headers.get("Content-Type", "")
-    if status == 404 and item and not block_page:
-        return NotFound(message, response=response)
-    if status == 403 and not block_page:
-        return AccessDenied(message, response=response)
+    kind = _kind_of(response, item=item)
+    if kind is not Unavailable:
+        return kind(message, response=response)
     return also(Unavailable, requests.HTTPError)(
         message, status=status, response=response,
         retry_after=retry_after_seconds(response) if status in (429, 503) else None)
