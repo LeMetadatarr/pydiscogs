@@ -16,8 +16,9 @@ it.
 
 Rate limiting
 -------------
-When the API returns HTTP 429 the client waits ``_RETRY_DELAY`` seconds and
-retries once.  With ``PYDISCOGS_ANON=1`` each request goes through another
+When the API returns HTTP 429 the client waits for ``Retry-After``, or
+``_RETRY_DELAY`` seconds without it, and retries once. A ``Retry-After`` of more
+than 60 seconds raises at once.  With ``PYDISCOGS_ANON=1`` each request goes through another
 proxy (needs the ``anon`` extra).
 
 A reply without the fields that Discogs always sends raises
@@ -39,7 +40,8 @@ from urllib.parse import urlencode
 import requests
 
 from pydiscogs import transport
-from pydiscogs.errors import UnreadableReply
+from pydiscogs.errors import (DiscogsAuthError, Unavailable, UnreadableReply, also,
+                              refused, retry_after_seconds, send)
 from pydiscogs.models import Artist, ArtistCredit, Label, Master, Release, ReleaseFormat, Track
 from pydiscogs._clean import clean_str, dedupe, parse_year, to_int
 from pydiscogs.version import __version__
@@ -52,14 +54,11 @@ API_BASE = "https://api.discogs.com"
 
 _USER_AGENT = f"pydiscogs/{__version__} +https://github.com/LeMetadatarr/pydiscogs"
 
-_RETRY_DELAY: float = 5.0   # seconds to wait after a 429
+_RETRY_DELAY: float = 5.0   # seconds to wait after a 429 without Retry-After
+_MAX_RETRY_WAIT: float = 60.0  # a longer Retry-After is left to the caller
 _REQUEST_DELAY: float = 1.1  # polite default: ~54 req/min (below the 60 authed limit)
 
 _last_request: float = 0.0
-
-
-class DiscogsAuthError(requests.HTTPError):
-    """The API answered 401: the token is missing or not valid."""
 
 
 def _throttle() -> None:
@@ -86,7 +85,8 @@ def _session_get() -> Any:
 
 def _api_get(path: str, params: Optional[Dict[str, Any]] = None,
              token: Optional[str] = None,
-             fields: Optional[Dict[str, type]] = None) -> Dict[str, Any]:
+             fields: Optional[Dict[str, type]] = None,
+             timeout: float = 30) -> Dict[str, Any]:
     """GET ``API_BASE + path``, inject auth, handle 429 with one retry.
 
     The reply must hold each of *fields* with its type, by default an ``id``.
@@ -97,24 +97,41 @@ def _api_get(path: str, params: Optional[Dict[str, Any]] = None,
     if tok:
         hdrs["Authorization"] = f"Discogs token={tok}"
 
-    _throttle()
-    sess = _session_get()
     url = API_BASE + path
+    what = f"GET {url}"
+    # checked here: the error of a transport quotes the header, token included
+    if tok and ("\r" in tok or "\n" in tok):
+        raise also(Unavailable, requests.exceptions.InvalidHeader)(f"{what}: the token holds a line break; token=***")
 
-    resp = sess.get(url, params=params or {}, headers=hdrs, timeout=30)
-
-    if resp.status_code == 429:
-        time.sleep(_RETRY_DELAY)
+    def request() -> Any:
         _throttle()
-        resp = sess.get(url, params=params or {}, headers=hdrs, timeout=30)
+        return send(what, lambda: _session_get().get(
+            url, params=params or {}, headers=hdrs, timeout=timeout))
+
+    resp = request()
+    if resp.status_code == 429:
+        wait = retry_after_seconds(resp) or _RETRY_DELAY  # 0: a date in the past
+        if wait <= _MAX_RETRY_WAIT:
+            time.sleep(wait)
+            resp = request()
 
     if resp.status_code == 401:
         raise DiscogsAuthError(
             "Discogs answered 401. Set DISCOGS_TOKEN or pass token=. Make a "
             "personal access token at https://www.discogs.com/settings/developers",
             response=resp)
-    resp.raise_for_status()
-    data = resp.json()
+    if not resp.ok:
+        # without fields the address is that of one item
+        raise refused(what, resp, item=fields is None)
+    try:
+        data = resp.json()
+    except requests.JSONDecodeError as exc:
+        raise also(UnreadableReply, requests.JSONDecodeError)(
+            f"{what}: not JSON", exc.doc, exc.pos, response=resp) from exc
+    except RecursionError as exc:  # a depth over Python's limit
+        raise also(UnreadableReply, RecursionError)(f"{what}: {exc}") from exc
+    except ValueError as exc:  # a number over Python's limit
+        raise UnreadableReply(f"{what}: {exc}") from exc
     fields = fields or {"id": int}
     if not (isinstance(data, dict)
             and all(isinstance(data.get(k), t) for k, t in fields.items())):
@@ -284,13 +301,15 @@ def _release_from_api(data: Dict[str, Any]) -> Release:
 # Public API
 # ---------------------------------------------------------------------------
 
-def get_artist(artist_id: int, *, token: Optional[str] = None) -> Artist:
+def get_artist(artist_id: int, *, token: Optional[str] = None,
+               timeout: float = 30) -> Artist:
     """Fetch a single artist by Discogs ID.
 
     Args:
         artist_id: Discogs artist ID (e.g. ``1`` for The Persuader).
         token: Discogs personal access token.  Falls back to ``DISCOGS_TOKEN``
             env var.
+        timeout: Time limit of one request in seconds.
 
     Returns:
         An :class:`~pydiscogs.models.Artist` populated from the live API.
@@ -300,49 +319,55 @@ def get_artist(artist_id: int, *, token: Optional[str] = None) -> Artist:
         artist = get_artist(1)
         print(artist.name)  # "The Persuader"
     """
-    data = _api_get(f"/artists/{artist_id}", token=token)
+    data = _api_get(f"/artists/{artist_id}", token=token, timeout=timeout)
     return _artist_from_api(data)
 
 
-def get_release(release_id: int, *, token: Optional[str] = None) -> Release:
+def get_release(release_id: int, *, token: Optional[str] = None,
+               timeout: float = 30) -> Release:
     """Fetch a single release by Discogs ID.
 
     Args:
         release_id: Discogs release ID (e.g. ``1`` for Stockholm by The Persuader).
         token: Discogs personal access token.
+        timeout: Time limit of one request in seconds.
 
     Returns:
         A :class:`~pydiscogs.models.Release` populated from the live API.
     """
-    data = _api_get(f"/releases/{release_id}", token=token)
+    data = _api_get(f"/releases/{release_id}", token=token, timeout=timeout)
     return _release_from_api(data)
 
 
-def get_master(master_id: int, *, token: Optional[str] = None) -> Master:
+def get_master(master_id: int, *, token: Optional[str] = None,
+               timeout: float = 30) -> Master:
     """Fetch a single master release by Discogs ID.
 
     Args:
         master_id: Discogs master ID (e.g. ``18500``).
         token: Discogs personal access token.
+        timeout: Time limit of one request in seconds.
 
     Returns:
         A :class:`~pydiscogs.models.Master` populated from the live API.
     """
-    data = _api_get(f"/masters/{master_id}", token=token)
+    data = _api_get(f"/masters/{master_id}", token=token, timeout=timeout)
     return _master_from_api(data)
 
 
-def get_label(label_id: int, *, token: Optional[str] = None) -> Label:
+def get_label(label_id: int, *, token: Optional[str] = None,
+               timeout: float = 30) -> Label:
     """Fetch a single label by Discogs ID.
 
     Args:
         label_id: Discogs label ID (e.g. ``5`` for Svek).
         token: Discogs personal access token.
+        timeout: Time limit of one request in seconds.
 
     Returns:
         A :class:`~pydiscogs.models.Label` populated from the live API.
     """
-    data = _api_get(f"/labels/{label_id}", token=token)
+    data = _api_get(f"/labels/{label_id}", token=token, timeout=timeout)
     return _label_from_api(data)
 
 
@@ -361,6 +386,7 @@ def search(
     per_page: int = 50,
     page: int = 1,
     token: Optional[str] = None,
+    timeout: float = 30,
 ) -> Dict[str, Any]:
     """Search the Discogs database.
 
@@ -382,6 +408,7 @@ def search(
         per_page: Results per page (1–100, default 50).
         page: Page number (default 1).
         token: Discogs personal access token.
+        timeout: Time limit of one request in seconds.
 
     Returns:
         Dict with keys ``"results"`` (list of result dicts) and
@@ -416,7 +443,7 @@ def search(
         params["format"] = format
 
     return _api_get("/database/search", params=params, token=token,
-                    fields={"pagination": dict, "results": list})
+                    fields={"pagination": dict, "results": list}, timeout=timeout)
 
 
 def search_iter(
@@ -434,6 +461,7 @@ def search_iter(
     per_page: int = 50,
     limit: Optional[int] = None,
     token: Optional[str] = None,
+    timeout: float = 30,
 ) -> Iterator[Dict[str, Any]]:
     """Paginated search, yielding individual result dicts across all pages.
 
@@ -463,6 +491,7 @@ def search_iter(
             per_page=per_page,
             page=page,
             token=token,
+            timeout=timeout,
         )
         results = resp["results"]
         if not results:

@@ -55,15 +55,15 @@ The search filters are `type`, `title`, `artist`, `label`, `genre`, `style`, `co
 
 ## Errors and rate limit
 
-An HTTP error raises `requests.HTTPError`, for example 404 or 500, and `DiscogsAuthError` for 401. A bot challenge page raises `RuntimeError`. A reply without the fields that Discogs always sends raises `UnreadableReply`: an `id` for an artist, release, master or label, `pagination` and `results` for a search. The message gives the URL. On 429 the client waits 5 seconds and tries one more time.
+A failed request or reply raises a class of [Errors](errors.md), for example `NotFound` for an unknown ID. A reply without the fields that Discogs always sends raises `UnreadableReply`: an `id` for an artist, release, master or label, `pagination` and `results` for a search. The message gives the URL. On 429 the client waits for `Retry-After`, or 5 seconds without it, and tries one more time. It does not wait for more than 60 seconds.
 
 A search with no match returns an empty `results` list. A failed search raises. A `get_` call never returns `None`: an unknown ID raises. `search_iter` can raise after it gave some results, when a later page fails.
 
 The client waits 1.1 seconds between API calls. There is no option for this delay. Discogs allows 60 requests per minute with a token. The `X-Discogs-Ratelimit` response header states your limit.
 
-The timeout is 30 seconds. `HTTPS_PROXY` sets a proxy. `set_delay`, `use_requests` and `reset_session` change only the dump requests, not these calls.
+Each call takes `timeout`, 30 seconds by default. `HTTPS_PROXY` sets a proxy. `set_delay`, `use_requests` and `reset_session` change only the dump requests, not these calls.
 
-With `PYDISCOGS_ANON=1` and the extra `anon`, each request goes through another proxy, with your token. Set it before the first call. Without the extra, the call raises `ImportError`. When no proxy works, the call raises `requests.exceptions.ProxyError`.
+With `PYDISCOGS_ANON=1` and the extra `anon`, each request goes through another proxy, with your token. Set it before the first call. Without the extra, the call raises `ImportError`. When no proxy works, the call raises `Unavailable`, which is also a `requests.exceptions.ProxyError`.
 
 The client keeps no cache of responses.
 
