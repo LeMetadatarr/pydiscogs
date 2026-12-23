@@ -1,5 +1,6 @@
 """The client contract, checked with harvestkit.testkit."""
 import gzip
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -38,6 +39,8 @@ def site(monkeypatch, tmp_path):
     monkeypatch.setenv("PYDISCOGS_CACHE", str(tmp_path))
     monkeypatch.setattr(live, "_REQUEST_DELAY", 0)
     monkeypatch.setattr(live, "_session", None)
+    # The fake site cannot catch libcurl: with curl_cffi the requests go to Discogs.
+    monkeypatch.setitem(sys.modules, "curl_cffi", None)
     transport.reset_session()
     with FakeSite() as fake, fake.everywhere():
         labels = "".join(f"<label><id>{n}</id><name>n{n}</name></label>" for n in range(50))
