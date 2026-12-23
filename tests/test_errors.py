@@ -365,3 +365,37 @@ def test_a_function_without_a_time_limit_still_works(monkeypatch):
     for get in (live.get_artist, live.get_release, live.get_master, live.get_label):
         with pytest.raises(LookupError):
             get(1)
+
+
+@pytest.mark.parametrize("call", CALLS)
+@pytest.mark.parametrize("status, kind", [(401, errors.DiscogsAuthError), (403, errors.AccessDenied)])
+def test_a_refusal_of_a_hook_is_no_outage(site, call, status, kind):
+    answer = hooked(status)
+    site(answer)
+    error = raised(call)
+    assert isinstance(error, kind) and isinstance(error, requests.HTTPError)
+    assert isinstance(error, errors.Unavailable)  # a hook error was caught as this
+    assert error.response is answer.response and error.status == status
+    assert type(copy.deepcopy(error)) is type(error)
+    assert type(pickle.loads(pickle.dumps(error))) is type(error)
+
+
+@pytest.mark.parametrize("call, kind", [("get", errors.NotFound), ("stream", errors.NotFound),
+                                        ("search", errors.Unavailable), ("index", errors.Unavailable)])
+def test_a_404_of_a_hook_is_not_found_for_one_item(site, call, kind):
+    site(hooked(404))
+    error = raised(call)
+    assert type(error).__name__ == kind.__name__ and isinstance(error, errors.Unavailable)
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_a_block_page_of_a_hook_is_unavailable(site, status):
+    site(hooked(status, {"Content-Type": "text/html"}))
+    assert isinstance(raised("get"), errors.Unavailable)
+
+
+@pytest.mark.parametrize("call", ["get", "index"])
+def test_a_redirect_that_does_not_end_keeps_its_status(site, call):
+    site(requests.TooManyRedirects("30 redirects", response=reply(302)))
+    error = raised(call)
+    assert isinstance(error, errors.Unavailable) and error.status == 302

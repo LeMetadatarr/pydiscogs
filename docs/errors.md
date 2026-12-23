@@ -14,7 +14,7 @@ A failed call raises one of these classes. All of them are subclasses of `Discog
 | `NotFound` | 404 for one item: `get_artist`, `get_release`, `get_master`, `get_label` or a dump file | `response` | `requests.HTTPError` |
 | `Unavailable` | No usable answer: time limit, connection, 429, 5xx, a block page, a bot challenge, a cut dump, or 404 for a search or the dump index | `status` (HTTP status or `None`), `retry_after` (seconds or `None`), `response` | `requests.RequestException`, and the class in the next table |
 | `AccessDenied` | 403 that is not a block page | `response` | `requests.HTTPError` |
-| `DiscogsAuthError` | 401. A subclass of `AccessDenied` | `response` | `requests.HTTPError` |
+| `DiscogsAuthError` | 401 of the API, or of a `raise_for_status` hook. The dump index and a dump file give `Unavailable` for a 401 without a hook. A subclass of `AccessDenied` | `response` | `requests.HTTPError` |
 | `UnreadableReply` | The reply or the dump has another layout, or is damaged | | `ValueError`, `RuntimeError`, and the error of the parser |
 
 An `Unavailable` is also the error that describes the failure:
@@ -29,7 +29,7 @@ An `Unavailable` is also the error that describes the failure:
 
 With `curl_cffi` installed, a refused, reset or cut connection, a DNS failure or a redirect loop raises an `Unavailable` that is also the class of `curl_cffi`, not a `requests` error.
 
-A malformed address or header is a fault of the caller, not an outage: the call raises the class of `requests` or of `curl_cffi`, which is also a `DiscogsError`. An error that a `raise_for_status` hook raises with its reply gives `status` and `retry_after`.
+A malformed address or header is a fault of the caller, not an outage: the call raises the class of `requests` or of `curl_cffi`, which is also a `DiscogsError`. An error that a `raise_for_status` hook raises with its reply has the class of the table above: `DiscogsAuthError` for 401, `AccessDenied` for 403, `NotFound` for the 404 of one item. Such a hook error is also an `Unavailable`. An error with a 3xx reply, such as `TooManyRedirects`, keeps its status.
 
 For an `UnreadableReply` the parser error is `requests.JSONDecodeError`, `zlib.error`, `gzip.BadGzipFile`, `xml.etree.ElementTree.ParseError` or `requests.exceptions.ContentDecodingError`. A number that Python cannot hold is an `OverflowError` in a dump and a `ValueError` in an API reply. A reply that is nested too deeply is also a `RecursionError`.
 
