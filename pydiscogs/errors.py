@@ -72,7 +72,7 @@ def also(kind: type, error: type) -> type:
 def retry_after_seconds(response: Any) -> Optional[float]:
     """The seconds that ``Retry-After`` asks for, given as a number or a date."""
     header = response.headers.get("Retry-After", "")
-    if header.isdigit():
+    if header.isdecimal():
         return float(header)
     try:
         when = parsedate_to_datetime(header)
@@ -81,15 +81,38 @@ def retry_after_seconds(response: Any) -> Optional[float]:
     return max(0.0, when.timestamp() - time.time())
 
 
+#: names, in ``requests`` and in ``curl_cffi``, of a fault of the caller
+_CALLER_ERRORS = {"InvalidURL", "InvalidProxyURL", "InvalidSchema", "MissingSchema", "InvalidHeader", "URLRequired"}
+
+
 def send(what: str, request: Callable[[], Any]) -> Any:
-    """The reply of *request*, or :class:`Unavailable` when there is none."""
+    """The reply of *request*, or :class:`Unavailable` when there is none. A
+    malformed address or header raises a :class:`DiscogsError` that is not."""
     try:
         return request()
-    except requests.RequestException as exc:
-        raise also(Unavailable, type(exc))(
-            f"{what}: {exc}", request=exc.request, response=exc.response) from exc
-    except RuntimeError as exc:  # a bot challenge
-        raise also(Unavailable, type(exc))(f"{what}: {exc}") from exc
+    except Exception as exc:
+        names = {c.__name__ for c in type(exc).__mro__}
+        curl = any(c.__module__.startswith("curl_cffi") for c in type(exc).__mro__)
+        if not (curl or isinstance(exc, (requests.RequestException, RuntimeError))):
+            raise
+        raise _carried(what, exc, caller=bool(names & _CALLER_ERRORS)) from exc
+
+
+def _carried(what: str, exc: BaseException, *, caller: bool) -> DiscogsError:
+    """*exc* as a class of this package, with its attributes. A reply that it
+    carries, from a hook of the session, gives the status."""
+    cls = also(DiscogsError if caller else Unavailable, type(exc))
+    # no constructor runs: the one of the class of *exc* can need more than a message
+    error = (OSError if issubclass(cls, OSError) else cls).__new__(cls)
+    response = getattr(exc, "response", None)
+    # the text of a header error quotes the header, token included
+    error.args = (f"{what}: {type(exc).__name__ if 'Header' in type(exc).__name__ else exc}",)
+    error.__dict__.update({**exc.__dict__, "response": response, "request": getattr(exc, "request", None)})
+    if not caller:
+        code = getattr(response, "status_code", None)
+        error.status = code if code and code >= 400 else None  # below 400 the transfer failed
+        error.retry_after = retry_after_seconds(response) if error.status in (429, 503) else None
+    return error
 
 
 def refused(what: str, response: Any, *, item: bool) -> DiscogsError:

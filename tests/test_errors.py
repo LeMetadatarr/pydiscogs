@@ -215,7 +215,7 @@ KINDS = [
     (errors.Unavailable, requests.ConnectionError), (errors.Unavailable, requests.Timeout),
     (errors.Unavailable, requests.HTTPError), (errors.Unavailable, requests.exceptions.ProxyError),
     (errors.Unavailable, requests.exceptions.ChunkedEncodingError),
-    (errors.Unavailable, requests.exceptions.InvalidHeader), (errors.Unavailable, RuntimeError),
+    (errors.DiscogsError, requests.exceptions.InvalidHeader), (errors.Unavailable, RuntimeError),
     (errors.Unavailable, EOFError), (errors.UnreadableReply, zlib.error),
     (errors.UnreadableReply, gzip.BadGzipFile), (errors.UnreadableReply, ET.ParseError),
     (errors.UnreadableReply, requests.exceptions.ContentDecodingError), (errors.UnreadableReply, OverflowError),
@@ -246,9 +246,10 @@ class AnySession:
 @pytest.mark.parametrize("token", ["s3cretvalue\n", " s3cret\nvalue", "s3cret'value\n"])
 def test_a_token_that_no_header_can_hold_is_masked(monkeypatch, waits, token, session):
     monkeypatch.setattr(live, "_session", session())
-    with pytest.raises(errors.Unavailable) as err:
+    with pytest.raises(errors.DiscogsError) as err:
         pydiscogs.get_release(1, token=token)
     assert isinstance(err.value, requests.exceptions.InvalidHeader)
+    assert not isinstance(err.value, errors.Unavailable)
     shown = "".join(traceback.format_exception(type(err.value), err.value, err.value.__traceback__))
     assert "s3cret" not in shown and "token=***" in shown
 
@@ -293,3 +294,74 @@ def test_a_reply_nested_too_deeply_is_still_a_recursion_error(site):
     answer.json = too_deep
     site(answer)
     assert isinstance(raised("get"), RecursionError)
+
+
+def hooked(status, headers=None):
+    """The error that a ``raise_for_status`` hook of a session raises, with its reply."""
+    return requests.HTTPError(f"{status} from the hook", response=reply(status, headers=headers))
+
+
+@pytest.mark.parametrize("call", ["get", "index"])
+def test_an_error_with_a_reply_keeps_its_status(site, call):
+    answer = hooked(429, {"Retry-After": "7"})
+    site(answer)
+    exc = raised(call)
+    assert (exc.status, exc.retry_after, exc.response) == (429, 7.0, answer.response)
+
+
+def curl(name, *bases):
+    """An error class as ``curl_cffi`` has it: not an error of ``requests``."""
+    return type(name, bases or (Exception,), {"__module__": "curl_cffi.requests.exceptions"})
+
+
+@pytest.mark.parametrize("name", ["ConnectionError", "Timeout"])
+def test_an_error_of_curl_cffi_is_unavailable(site, name):
+    kind = curl(name)
+    site(kind("down"))
+    exc = raised("get")
+    assert isinstance(exc, errors.Unavailable) and isinstance(exc, kind) and exc.status is None
+
+
+@pytest.mark.parametrize("kind", [requests.exceptions.InvalidURL, requests.exceptions.InvalidSchema,
+                                  curl("InvalidURL")])
+def test_a_malformed_address_is_no_outage(site, kind):
+    site(kind("bad"))
+    exc = raised("get")
+    assert isinstance(exc, kind) and not isinstance(exc, errors.Unavailable)
+
+
+def test_a_retry_after_that_is_no_number(site):
+    site(reply(503, headers={"Retry-After": "\u00b2"}))
+    assert raised("get").retry_after is None
+
+
+class NeedsTwo(requests.RequestException):
+    def __init__(self, host, port):
+        super().__init__(f"{host}:{port}")
+        self.host, self.port = host, port
+
+
+def test_an_error_class_that_needs_more_than_a_message_is_carried(site):
+    site(NeedsTwo("h", 1))
+    exc = raised("get")
+    for other in (exc, pickle.loads(pickle.dumps(exc)), copy.deepcopy(exc)):
+        assert isinstance(other, errors.Unavailable) and (other.host, other.port) == ("h", 1)
+
+
+def test_a_function_without_a_time_limit_still_works(monkeypatch):
+    """A patch or a wrapper written without the argument."""
+    pages = [[{"id": 1}], []]
+
+    def search(query="", page=1, per_page=50, type=None, title=None, artist=None, label=None, genre=None,
+               style=None, country=None, year=None, format=None, token=None):
+        return {"results": pages[page - 1], "pagination": {"pages": 2}}
+
+    def api_get(path, params=None, token=None, fields=None):
+        raise LookupError(path)
+
+    monkeypatch.setattr(live, "search", search)
+    assert list(live.search_iter("x")) == [{"id": 1}]
+    monkeypatch.setattr(live, "_api_get", api_get)
+    for get in (live.get_artist, live.get_release, live.get_master, live.get_label):
+        with pytest.raises(LookupError):
+            get(1)
