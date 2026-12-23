@@ -215,7 +215,7 @@ KINDS = [
     (errors.Unavailable, requests.ConnectionError), (errors.Unavailable, requests.Timeout),
     (errors.Unavailable, requests.HTTPError), (errors.Unavailable, requests.exceptions.ProxyError),
     (errors.Unavailable, requests.exceptions.ChunkedEncodingError),
-    (errors.Unavailable, requests.exceptions.InvalidHeader), (errors.Unavailable, RuntimeError),
+    (errors.DiscogsError, requests.exceptions.InvalidHeader), (errors.Unavailable, RuntimeError),
     (errors.Unavailable, EOFError), (errors.UnreadableReply, zlib.error),
     (errors.UnreadableReply, gzip.BadGzipFile), (errors.UnreadableReply, ET.ParseError),
     (errors.UnreadableReply, requests.exceptions.ContentDecodingError), (errors.UnreadableReply, OverflowError),
@@ -246,9 +246,10 @@ class AnySession:
 @pytest.mark.parametrize("token", ["s3cretvalue\n", " s3cret\nvalue", "s3cret'value\n"])
 def test_a_token_that_no_header_can_hold_is_masked(monkeypatch, waits, token, session):
     monkeypatch.setattr(live, "_session", session())
-    with pytest.raises(errors.Unavailable) as err:
+    with pytest.raises(errors.DiscogsError) as err:
         pydiscogs.get_release(1, token=token)
     assert isinstance(err.value, requests.exceptions.InvalidHeader)
+    assert not isinstance(err.value, errors.Unavailable)
     shown = "".join(traceback.format_exception(type(err.value), err.value, err.value.__traceback__))
     assert "s3cret" not in shown and "token=***" in shown
 

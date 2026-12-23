@@ -27,7 +27,9 @@ An `Unavailable` is also the error that describes the failure:
 | Bot challenge | `RuntimeError` |
 | Cut dump | `EOFError` |
 
-With `curl_cffi` installed, a refused, reset or cut connection, a DNS failure or a redirect loop can raise the class of `curl_cffi`, which is not a `DiscogsError` and not a `requests` error.
+With `curl_cffi` installed, a refused, reset or cut connection, a DNS failure or a redirect loop raises an `Unavailable` that is also the class of `curl_cffi`, not a `requests` error.
+
+A malformed address or header is a fault of the caller, not an outage: the call raises the class of `requests` or of `curl_cffi`, which is also a `DiscogsError`. An error that a `raise_for_status` hook raises with its reply gives `status` and `retry_after`.
 
 For an `UnreadableReply` the parser error is `requests.JSONDecodeError`, `zlib.error`, `gzip.BadGzipFile`, `xml.etree.ElementTree.ParseError` or `requests.exceptions.ContentDecodingError`. A number that Python cannot hold is an `OverflowError` in a dump and a `ValueError` in an API reply. A reply that is nested too deeply is also a `RecursionError`.
 
