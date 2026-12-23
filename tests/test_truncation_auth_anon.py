@@ -361,14 +361,22 @@ def test_dead_proxy_gives_up_after_the_limit(monkeypatch, guard):
 
     closed = socket.socket()
     closed.bind(("127.0.0.1", 0))  # bound and not listening: refused
-    asked = _proxies(monkeypatch, "http://127.0.0.1:%d" % closed.getsockname()[1])
+    _proxies(monkeypatch, "http://127.0.0.1:%d" % closed.getsockname()[1])
+    sent = []
+    send = requests.adapters.HTTPAdapter.send
+
+    def counted(adapter, request, **kwargs):
+        sent.append(request.url)
+        return send(adapter, request, **kwargs)
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", counted)
     try:
         with pytest.raises(requests.exceptions.ProxyError,
                            match="no proxy worked in 10 tries"):
             pydiscogs.get_artist(7)
     finally:
         closed.close()
-    assert len(asked) == 21  # one for the session; rotate() asks twice a try
+    assert len(sent) == 10
 
 
 def test_no_proxy_at_all_raises(monkeypatch, guard):

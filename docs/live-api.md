@@ -55,7 +55,7 @@ The search filters are `type`, `title`, `artist`, `label`, `genre`, `style`, `co
 
 ## Errors and rate limit
 
-An HTTP error raises `requests.HTTPError`, for example 404 or 500, and `DiscogsAuthError` for 401. A bot challenge page raises `RuntimeError`. On 429 the client waits 5 seconds and tries one more time.
+An HTTP error raises `requests.HTTPError`, for example 404 or 500, and `DiscogsAuthError` for 401. A bot challenge page raises `RuntimeError`. A reply without the fields that Discogs always sends raises `UnreadableReply`: an `id` for an artist, release, master or label, `pagination` and `results` for a search. The message gives the URL. On 429 the client waits 5 seconds and tries one more time.
 
 A search with no match returns an empty `results` list. A failed search raises. A `get_` call never returns `None`: an unknown ID raises. `search_iter` can raise after it gave some results, when a later page fails.
 
