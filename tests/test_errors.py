@@ -374,7 +374,9 @@ def test_a_refusal_of_a_hook_is_no_outage(site, call, status, kind):
     site(answer)
     error = raised(call)
     assert isinstance(error, kind) and isinstance(error, requests.HTTPError)
-    assert not isinstance(error, errors.Unavailable) and error.response is answer.response
+    assert isinstance(error, errors.Unavailable)  # a hook error was caught as this
+    assert error.response is answer.response and error.status == status
+    assert type(copy.deepcopy(error)) is type(error)
     assert type(pickle.loads(pickle.dumps(error))) is type(error)
 
 
@@ -382,7 +384,8 @@ def test_a_refusal_of_a_hook_is_no_outage(site, call, status, kind):
                                         ("search", errors.Unavailable), ("index", errors.Unavailable)])
 def test_a_404_of_a_hook_is_not_found_for_one_item(site, call, kind):
     site(hooked(404))
-    assert type(raised(call)).__name__ == kind.__name__
+    error = raised(call)
+    assert type(error).__name__ == kind.__name__ and isinstance(error, errors.Unavailable)
 
 
 @pytest.mark.parametrize("status", [403, 404])
