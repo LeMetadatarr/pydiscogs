@@ -48,7 +48,8 @@ class UnreadableReply(DiscogsError, ValueError, RuntimeError):
 def _restore(kind: type, error: type, args: tuple) -> BaseException:
     """An unpickled or copied error of the class that :func:`also` makes."""
     cls = also(kind, error)
-    exc = error.__new__(cls, *args)
+    # the class that fixes the memory layout: the OSError one of Unavailable, else the parser's
+    exc = (cls if issubclass(kind, Unavailable) else error).__new__(cls, *args)
     # the parser error's own constructor sets what str() reads; a JSON error
     # needs the document for it and has its text in args
     if issubclass(kind, UnreadableReply) and not issubclass(error, ValueError):
