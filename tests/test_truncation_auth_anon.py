@@ -184,7 +184,7 @@ def test_404_is_not_an_auth_error(api_answers):
     api_answers(404)
     with pytest.raises(requests.HTTPError) as err:
         pydiscogs.get_release(1)
-    assert type(err.value) is requests.HTTPError
+    assert not isinstance(err.value, pydiscogs.DiscogsAuthError)
 
 
 class _Proxy(BaseHTTPRequestHandler):
